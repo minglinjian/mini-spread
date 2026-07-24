@@ -1,8 +1,13 @@
-# 微信小程序视频流 — 技术方案
+# mini-spread — 技术方案
 
 ## 项目概述
 
-一个类抖音短视频流的微信小程序学习项目。用户进入后以全屏滑动方式浏览视频流，支持播放、点赞、收藏、分享操作，所有用户行为上报日志。前后端分离，后端拆分为 4 个独立微服务，服务间无直接 REST 调用。
+一个类抖音短视频流的微信小程序 + PC Web 视频管理后台学习项目。
+
+- **微信小程序端（wechat-app）**：用户以全屏滑动方式浏览视频流，支持播放、点赞、收藏、分享，所有行为上报日志。
+- **管理后台（video-admin-web）**：管理员在 PC Web 端管理视频，支持上传、编辑、发布/下架、分页列表、ID/标题搜索、状态过滤，JWT 认证登录。
+
+前后端分离，后端拆分为 4 个独立微服务，服务间无直接 REST 调用。
 
 ---
 
@@ -10,7 +15,8 @@
 
 | 层级 | 技术 | 说明 |
 |------|------|------|
-| 前端 | 微信小程序原生 | 性能最优，API 最全 |
+| 前端（小程序） | 微信小程序原生 | 性能最优，API 最全 |
+| 前端（管理后台） | React 19 + TypeScript + Vite | Ant Design 6 组件库 |
 | 后端框架 | Spring Boot 3.x | 4 个独立应用 |
 | ORM | MyBatis-Plus | 简化单表 CRUD |
 | 数据库 | MySQL 8.x（共享） | 用户、视频、日志存储 |
@@ -18,16 +24,19 @@
 | 定时任务 | Spring `@Scheduled` | 推荐服务定时聚合日志 → 更新计数 → 写 Redis |
 | 服务调用 | 无 | 4 个服务完全独立，不互调 |
 | 文件存储 | 本地文件系统 | 视频/封面存放管理服务 `uploads/` |
-| 构建 | Maven | 4 个独立 Maven 项目 |
+| 认证（管理端）| JWT (jjwt 0.12) | 后台登录鉴权，拦截器校验 Bearer Token |
+| HTTP 客户端（管理端）| Axios | 拦截器统一注入 JWT |
+| 构建 | Maven / Vite | 后端 Maven，前端 Vite |
 
 ---
 
 ## 服务拆分
 
 ```
-┌──────────────────────────────────────────────────────────────┐
-│                       微信小程序前端                           │
-└──┬──────────┬──────────────────┬──────────────────┬──────────┘
+┌─────────────────────────────────────────────────────────────────┐
+│                   微信小程序前端 (wechat-app)                      │
+│                   PC 管理后台 (video-admin-web)                   │
+└──┬──────────┬──────────────────┬──────────────────┬─────────────┘
    │ :8081    │ :8082            │ :8083            │ :8084
    ▼          ▼                  ▼                  ▼
 ┌───────┐ ┌──────────┐ ┌──────────────┐ ┌──────────┐
@@ -55,7 +64,7 @@
 | 服务 | 端口 | 职责 | 拥有数据表 |
 |------|------|------|-----------|
 | **用户服务** | 8081 | 用户登录、注册、新用户判断 | `t_user` |
-| **视频管理服务** | 8082 | 上传、下架、修改标题、修改封面、静态文件服务 | `t_video` |
+| **视频管理服务** | 8082 | 上传、下架、发布、修改、分页列表搜索、JWT 登录认证、静态文件服务 | `t_video` |
 | **视频推荐服务** | 8083 | 推荐列表、热门视频、历史过滤（Redis）、Redis 缓存、定时聚合计数 | — |
 | **日志服务** | 8084 | 行为日志接收、异步写入（纯上报，不计数不统计） | `t_login_log`, `t_refresh_log`, `t_video_action_log` |
 
@@ -80,13 +89,18 @@ mini-spread/
 │   │   ├── pom.xml
 │   │   └── src/main/java/com/minispread/admin/
 │   │       ├── AdminServiceApplication.java
-│   │       ├── controller/VideoAdminController.java
+│   │       ├── controller/
+│   │       │   ├── VideoAdminController.java  # 视频 CRUD + 列表 + 发布/下架
+│   │       │   └── AuthController.java        # 管理员登录
 │   │       ├── service/VideoAdminService.java + impl/
-│   │       ├── mapper/VideoMapper.java
+│   │       ├── mapper/VideoMapper.java        # 分页搜索 + ID/标题/状态过滤
 │   │       ├── entity/Video.java
-│   │       ├── config/WebMvcConfig.java        # 静态资源映射
+│   │       ├── config/
+│   │       │   ├── WebMvcConfig.java          # 静态资源映射 + 拦截器注册
+│   │       │   ├── JwtUtil.java               # JWT 工具类
+│   │       │   └── JwtAuthInterceptor.java    # JWT 拦截器
 │   │       ├── storage/FileStorageService.java
-│   │       └── dto/VideoUploadRequest.java, VideoUpdateRequest.java
+│   │       └── dto/
 │   │
 │   ├── video-recommend-service/     # 视频推荐服务 (8083)
 │   │   ├── pom.xml
@@ -94,51 +108,60 @@ mini-spread/
 │   │       ├── RecommendServiceApplication.java
 │   │       ├── controller/RecommendController.java
 │   │       ├── service/RecommendService.java + impl/
-│   │       ├── mapper/
-│   │       │   └── VideoMapper.java          # 只读 t_video
+│   │       ├── mapper/VideoMapper.java
 │   │       ├── entity/Video.java
-│   │       ├── cache/VideoCache.java         # Redis 读写 + 降级
+│   │       ├── cache/VideoCache.java
 │   │       ├── config/RedisConfig.java
-│   │       ├── schedule/CountAggregateJob.java  # 定时聚合任务
+│   │       ├── schedule/CountAggregateJob.java
 │   │       └── dto/VideoVO.java
 │   │
 │   ├── log-service/                # 日志服务 (8084)
-│   │   ├── pom.xml
-│   │   └── src/main/java/com/minispread/log/
-│   │       ├── LogServiceApplication.java
-│   │       ├── controller/LogController.java
-│   │       ├── service/LogService.java + impl/
-│   │       ├── mapper/
-│   │       │   ├── LoginLogMapper.java
-│   │       │   ├── RefreshLogMapper.java
-│   │       │   └── VideoActionLogMapper.java
-│   │       ├── entity/
-│   │       │   ├── LoginLog.java
-│   │       │   ├── RefreshLog.java
-│   │       │   └── VideoActionLog.java
-│   │       └── dto/ActionRequest.java
+│   │   └── ...
 │   │
 │   └── data/
 │       └── schema.sql              # 共享建表 SQL
 │
-├── frontend/                       # 微信小程序
-│   ├── app.js / app.json / app.wxss
-│   ├── project.config.json
-│   ├── config.js                   # 4 个服务地址
-│   ├── pages/
-│   │   └── index/
-│   │       ├── index.wxml / js / wxss / json
-│   ├── components/
-│   │   ├── video-card/
-│   │   │   └── video-card.wxml / js / wxss / json
-│   │   └── action-bar/
-│   │       └── action-bar.wxml / js / wxss / json
-│   └── utils/
-│       ├── api.js                  # 多服务请求封装
-│       └── reporter.js             # 日志上报封装
+├── frontends/
+│   ├── wechat-app/                 # 微信小程序
+│   │   ├── app.js / app.json / app.wxss
+│   │   ├── config.js               # 4 个服务地址
+│   │   ├── pages/index/            # 视频流首页
+│   │   ├── components/
+│   │   │   ├── video-card/
+│   │   │   └── action-bar/
+│   │   └── utils/
+│   │       ├── api.js              # 多服务请求封装
+│   │       └── reporter.js         # 日志上报封装
+│   │
+│   └── video-admin-web/           # PC 管理后台
+│       ├── package.json
+│       ├── vite.config.ts          # 代理 /api → :8082
+│       ├── src/
+│       │   ├── main.tsx
+│       │   ├── App.tsx             # 路由配置
+│       │   ├── api/
+│       │   │   ├── client.ts       # Axios + JWT 拦截器
+│       │   │   └── video.ts        # 视频管理 API
+│       │   ├── context/
+│       │   │   └── AuthContext.tsx  # 登录态管理
+│       │   ├── components/
+│       │   │   ├── AppLayout.tsx    # 侧边栏 + 顶栏
+│       │   │   └── AuthGuard.tsx    # 路由守卫
+│       │   ├── pages/
+│       │   │   ├── login/LoginPage.tsx
+│       │   │   ├── videos/
+│       │   │   │   ├── VideoListPage.tsx   # 列表 + 搜索 + 过滤
+│       │   │   │   └── EditVideoModal.tsx  # 编辑弹窗
+│       │   │   └── upload/UploadPage.tsx
+│       │   └── types/video.ts
 │
-└── docs/
-    └── design.md                   # 本文档
+├── docs/
+│   ├── design.md                   # 本文档（项目总设计）
+│   └── superpowers/specs/
+│       ├── 2026-07-03-v1-design.md         # 原始设计（v1 快照）
+│       └── 2026-07-24-video-admin-web-design.md  # 管理后台详细设计
+│
+└── docker-compose.yml
 ```
 
 ---
@@ -168,13 +191,11 @@ mini-spread/
 | share_count | INT DEFAULT 0 | 分享数（定时任务聚合） |
 | fav_count | INT DEFAULT 0 | 收藏数（定时任务聚合） |
 | play_count | INT DEFAULT 0 | 播放数（定时任务聚合） |
-| status | TINYINT DEFAULT 1 | 1-正常 0-下架 |
+| status | TINYINT DEFAULT 1 | 1-已发布 0-已下架 |
 | created_at | DATETIME | 创建时间 |
 | updated_at | DATETIME | 最后更新时间 |
 
 ### 用户下发历史 — 视频推荐服务管理（Redis）
-
-不再使用 MySQL 存储，改为 Redis Set：
 
 | Key | 类型 | TTL | 说明 |
 |------|------|------|------|
@@ -239,41 +260,133 @@ POST /api/user/login
   }
 }
 ```
-逻辑：接收微信 code，模拟解析为 openId，查 `t_user`。新用户自动注册入库，已有用户直接返回。实现"判断是否为新用户，生成用户 ID"。
+逻辑：接收微信 code，模拟解析为 openId，查 `t_user`。新用户自动注册入库，已有用户直接返回。
 
 ---
 
 ### 二、视频管理服务 (localhost:8082)
 
-#### 2. 上传视频
+#### 2. 管理员登录
+```
+POST /api/admin/login
+Content-Type: application/json
+
+请求: { "username": "admin", "password": "admin123" }
+
+成功响应:
+{ "code": 200, "data": { "token": "eyJhbGciOiJIUzI1NiJ9..." } }
+
+失败响应:
+{ "code": 401, "message": "用户名或密码错误" }
+```
+- 用户名/密码从 `application.yml` 读取，单账号配置
+- 登录成功生成 JWT token，有效期 24h
+- 后续所有 `/api/admin/**` 请求（除 `/api/admin/login`）需携带 `Authorization: Bearer <token>`
+
+#### 3. 上传视频
 ```
 POST /api/admin/video/upload
 ```
-请求：`multipart/form-data`，字段 `title` + `file`（视频）+ `cover`（封面图）
+请求：`multipart/form-data`，字段 `title` + `videoFile` + `coverFile`
 响应：`{ "code": 200, "data": { "id": 1 } }`
-逻辑：保存文件到 `uploads/videos/` 和 `uploads/covers/`，写入 `t_video`。
+逻辑：保存文件到 `uploads/videos/` 和 `uploads/covers/`，写入 `t_video`，status 默认 1（已发布）。
 
-#### 3. 修改视频信息
+#### 4. 视频分页列表 + 搜索 + 状态过滤
+```
+GET /api/admin/video/list?page=1&size=10&id=1&title=关键词&status=1
+
+参数:
+  page   - 页码，从 1 开始（默认 1）
+  size   - 每页条数（默认 10）
+  id     - 视频 ID 精确匹配（可选）
+  title  - 标题模糊搜索（可选）
+  status - 状态过滤：不传=全部, 0=已下架, 1=已发布（可选）
+
+id 和 title 可单独或组合使用。
+按 created_at DESC 排序。
+```
+
+响应：
+```json
+{
+  "code": 200,
+  "data": {
+    "records": [
+      {
+        "id": 1, "title": "视频标题",
+        "coverPath": "covers/uuid.jpg",
+        "coverUrl": "http://localhost:8082/uploads/covers/uuid.jpg",
+        "filePath": "videos/uuid.mp4",
+        "videoUrl": "http://localhost:8082/uploads/videos/uuid.mp4",
+        "duration": 30,
+        "likeCount": 100, "shareCount": 50,
+        "favCount": 30, "playCount": 1000,
+        "status": 1,
+        "createdAt": "2026-07-24T14:30:05",
+        "updatedAt": "2026-07-24T15:10:22"
+      }
+    ],
+    "total": 100, "page": 1, "size": 10
+  }
+}
+```
+- `coverUrl` 和 `videoUrl` 由服务端拼接完整 URL
+- 返回 `records` 包含 Video 全部字段
+
+#### 5. 修改视频信息
 ```
 PUT /api/admin/video/{id}
-```
-请求：`{ "title": "新标题", "cover": "新封面上传" }`
-逻辑：更新 `t_video` 的 title 和/或 cover_path。
+Content-Type: multipart/form-data
 
-#### 4. 下架视频
+请求:
+  title     - 新标题（可选）
+  coverFile - 新封面文件（可选）
+
+要求: title 和 coverFile 至少传一个
+
+响应: { "code": 200, "data": { "id": 1, "title": "新标题" } }
+```
+
+#### 6. 发布视频
+```
+POST /api/admin/video/{id}/publish
+```
+逻辑：`UPDATE t_video SET status = 1 WHERE id = ?`，同时更新 `updated_at`。
+
+#### 7. 下架视频
 ```
 POST /api/admin/video/{id}/offline
 ```
-逻辑：`UPDATE t_video SET status = 0 WHERE id = ?`
+逻辑：`UPDATE t_video SET status = 0 WHERE id = ?`，同时更新 `updated_at`。
 
-#### 5. 静态文件服务
-`GET /uploads/**` → 映射本地 `./uploads/` 目录，供前端直接访问视频/封面文件。
+#### 8. 静态文件服务
+`GET /uploads/**` → 映射本地 `./uploads/` 目录，无需认证。
+
+### JWT 认证流程
+
+```
+请求 → JwtAuthInterceptor.preHandle()
+  ├─ 路径匹配 /api/admin/login → 放行
+  ├─ 路径匹配 /uploads/**      → 放行（静态资源，不走拦截器）
+  ├─ Header 无 Authorization   → 401
+  ├─ Token 过期或无效           → 401
+  └─ Token 有效                → 放行
+```
+
+### 认证范围
+
+| 接口 | 需认证 | 说明 |
+|------|--------|------|
+| `POST /api/admin/login` | 否 | 登录接口 |
+| `GET /uploads/**` | 否 | 静态文件 |
+| 其他 `/api/admin/**` | 是 | 需 Authorization Header |
+| `/api/user/**`、`/api/video/**`、`/api/log/**` | 否 | 小程序接口不受影响 |
 
 ---
 
 ### 三、视频推荐服务 (localhost:8083)
 
-#### 6. 获取推荐视频列表（核心接口）
+#### 9. 获取推荐视频列表（核心接口）
 ```
 GET /api/video/recommend?userId=1&page=1&size=10
 ```
@@ -297,10 +410,10 @@ GET /api/video/recommend?userId=1&page=1&size=10
 逻辑：
 1. `SMEMBERS user:history:{userId}` 从 Redis 获取已下发视频 ID 集合
 2. `SELECT * FROM t_video WHERE id NOT IN (...) AND status = 1 ORDER BY play_count DESC LIMIT ?,?`
-3. `SADD user:history:{userId} {videoIds}` + `EXPIRE` 续期（实现"过滤下发历史"）
-4. 路径转为完整 URL（指向管理服务静态资源地址）返回
+3. `SADD user:history:{userId} {videoIds}` + `EXPIRE` 续期
+4. 路径转为完整 URL 返回
 
-#### 7. 热门视频
+#### 10. 热门视频
 ```
 GET /api/video/popular?size=10
 ```
@@ -310,7 +423,7 @@ GET /api/video/popular?size=10
 
 ### 四、日志服务 (localhost:8084)
 
-#### 8. 上报行为日志
+#### 11. 上报行为日志
 ```
 POST /api/log/action
 ```
@@ -325,7 +438,7 @@ POST /api/log/action
 响应：`{ "code": 200 }`
 
 逻辑：
-- 前端统一调一个接口，后端根据 action 分流：
+- 根据 action 分流：
   - `login` → 写入 `t_login_log`
   - `refresh` → 写入 `t_refresh_log`
   - 其余 → 写入 `t_video_action_log`（含 videoId）
@@ -350,19 +463,73 @@ UserController
 ### 2. 视频管理服务 (8082)
 
 ```
+AuthController
+  POST /api/admin/login
+    → 校验 username/password（从 yml 读取）
+    → JwtUtil.generateToken(username)
+    → return { token }
+
 VideoAdminController
   POST   /api/admin/video/upload
-    → 接收 multipart: title, video文件, cover文件
+    → 接收 multipart: title, videoFile, coverFile
     → FileStorageService.save → filePath, coverPath
-    → videoMapper.insert(Video)
+    → videoMapper.insert(Video) [status=1]
+
+  GET    /api/admin/video/list
+    → 接收 page, size, id, title, status
+    → videoMapper.selectPageWithSearch(id, title, status, offset, size)
+    → videoMapper.countWithSearch(id, title, status)
+    → 组装 coverUrl/videoUrl → 返回分页结果
 
   PUT    /api/admin/video/{id}
-    → 接收 title, coverFile（均可选）
+    → 接收 title, coverFile（均可选，至少一个）
     → videoMapper.updateById(Video)
 
+  POST   /api/admin/video/{id}/publish
+    → video.setStatus(1), video.setUpdatedAt(now)
+    → videoMapper.updateById(video)
+
   POST   /api/admin/video/{id}/offline
-    → videoMapper.updateStatus(id, 0)
+    → video.setStatus(0), video.setUpdatedAt(now)
+    → videoMapper.updateById(video)
 ```
+
+**VideoMapper 核心查询：**
+
+```java
+// 分页搜索 — ID 精确匹配 + 标题模糊搜索 + 状态过滤
+@Select("<script>" +
+    "SELECT * FROM t_video <where>" +
+    "  <if test='id != null'> AND id = #{id} </if>" +
+    "  <if test='title != null and title != \"\"'>" +
+    "    AND title LIKE CONCAT('%', #{title}, '%') </if>" +
+    "  <if test='status != null'> AND status = #{status} </if>" +
+    "</where> ORDER BY created_at DESC " +
+    "LIMIT #{offset}, #{size} </script>")
+List<Video> selectPageWithSearch(
+    @Param("id") Long id,
+    @Param("title") String title,
+    @Param("status") Integer status,
+    @Param("offset") long offset,
+    @Param("size") long size);
+
+// 同样条件的 COUNT 查询
+long countWithSearch(
+    @Param("id") Long id,
+    @Param("title") String title,
+    @Param("status") Integer status);
+```
+
+**管理端新增文件：**
+
+| 文件 | 说明 |
+|------|------|
+| `config/JwtUtil.java` | JWT 生成、校验、解析工具类 |
+| `config/JwtAuthInterceptor.java` | 拦截器：校验 `Authorization: Bearer <token>` |
+| `config/WebMvcConfig.java` | 修改：注册拦截器，放行 `/api/admin/login` |
+| `controller/AuthController.java` | `POST /api/admin/login` |
+| `dto/AdminLoginRequest.java` | 登录请求体 |
+| `dto/AdminLoginResponse.java` | 登录响应体 |
 
 ```java
 // WebMvcConfig — 静态资源映射
@@ -388,19 +555,6 @@ RecommendController
       → catch → MySQL ORDER BY play_count DESC
 ```
 
-```java
-// VideoCache — 缓存读写
-public List<Video> getPopularVideos(int size) {
-    try {
-        Set<Long> ids = redisTemplate.opsForZSet()
-            .reverseRange("video:popular", 0, size - 1);
-        if (ids != null && !ids.isEmpty())
-            return videoMapper.selectByIds(ids);
-    } catch (Exception e) { log.warn("Redis down, fallback"); }
-    return videoMapper.selectByPlayCountDesc(size);
-}
-```
-
 **定时聚合任务：**
 
 ```java
@@ -410,20 +564,13 @@ public class CountAggregateJob {
     @Scheduled(fixedDelay = 300_000)  // 每 5 分钟
     public void aggregate() {
         // 1. 从 t_video_action_log 聚合各 action 计数（增量）
-        //    SELECT video_id, action, COUNT(*)
-        //    FROM t_video_action_log
-        //    WHERE created_at > #{lastRunTime}
-        //    GROUP BY video_id, action
-
         // 2. 批量更新 t_video 的 like/share/fav/play_count
-
         // 3. 按 play_count 重算 Redis sorted set
-        //    redisTemplate.opsForZSet().add("video:popular", videoId, playCount)
     }
 }
 ```
 
-> 计数是最终一致性的，定时任务周期（如 5 分钟）内会有延迟，适合学习项目。
+> 计数是最终一致性的，定时任务周期内会有延迟，适合学习项目。
 
 ### 4. 日志服务 (8084)
 
@@ -435,31 +582,111 @@ LogController
         action = "login"  → loginLogMapper.insert(userId)
         action = "refresh" → refreshLogMapper.insert(userId)
         其他               → videoActionLogMapper.insert(userId, videoId, action)
-      → 结束。不调任何其他服务。
 ```
 
 ```java
 @Async
 public void process(Long userId, Long videoId, String action) {
     switch (action) {
-        case "login":
-            loginLogMapper.insert(new LoginLog(userId));
-            break;
-        case "refresh":
-            refreshLogMapper.insert(new RefreshLog(userId));
-            break;
-        default: // exposure / play / like / share / fav / click
-            videoActionLogMapper.insert(new VideoActionLog(userId, videoId, action));
-            break;
+        case "login"   → loginLogMapper.insert(new LoginLog(userId));
+        case "refresh" → refreshLogMapper.insert(new RefreshLog(userId));
+        default        → videoActionLogMapper.insert(new VideoActionLog(userId, videoId, action));
     }
 }
 ```
 
-> 日志服务不包含任何 RestTemplate 或跨服务调用代码。前端仍然只调一个接口，后端根据 action 分流到三张表。
+> 日志服务不包含任何 RestTemplate 或跨服务调用代码。
 
 ---
 
-## 前端设计
+## 管理后台前端设计 (video-admin-web)
+
+### 技术栈
+
+| 项 | 选择 |
+|------|------|
+| 框架 | React 19 + TypeScript |
+| 构建 | Vite 8 |
+| UI | Ant Design 6 |
+| 路由 | React Router 7 |
+| HTTP | Axios（拦截器注入 JWT） |
+| 状态 | React Context（登录态） |
+| 时间 | dayjs |
+
+### 路由设计
+
+| 路径 | 组件 | 认证 | 说明 |
+|------|------|------|------|
+| `/login` | LoginPage | 否 | 登录页 |
+| `/` | — | 是 | 重定向到 `/videos` |
+| `/videos` | VideoListPage | 是 | 视频列表（默认首页） |
+| `/videos/upload` | UploadPage | 是 | 上传视频 |
+
+### 视频列表页 (VideoListPage)
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│ 视频管理                                                                │
+│                                                                         │
+│ [视频ID] [标题...] [全部状态▾] [搜索] [重置]           [+ 上传视频]     │
+│                                                                         │
+│ ┌─────────────────────────────────────────────────────────────────────┐ │
+│ │ ID │ 标题 │ 封面(▶) │ 状态   │ 上传时间           │ 编辑时间           │ 操作   │
+│ ├─────────────────────────────────────────────────────────────────────┤ │
+│ │ 1  │ xxx  │ [▶封面] │ 已发布 │ 2026-07-24 14:30   │ 2026-07-24 15:10  │ [编辑] [下架] │
+│ │ 2  │ yyy  │ [▶封面] │ 已下架 │ 2026-07-23 09:12   │ 2026-07-23 09:12  │ [编辑] [发布] │
+│ └─────────────────────────────────────────────────────────────────────┘ │
+│                          < 1  2  3  ...  10 >                           │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+**列定义（8 列）：**
+
+| 列名 | 字段 | 宽度 | 说明 |
+|------|------|------|------|
+| ID | `id` | 80px | 纯数字 |
+| 标题 | `title` | 200px | 文本省略 |
+| 封面 | `coverUrl` | 120px | 缩略图 80x60，叠加 ▶ 图标，点击弹出 Modal 播放视频 |
+| 状态 | `status` | 80px | `<Tag>` 已发布/已下架 |
+| 上传时间 | `createdAt` | 180px | `YYYY-MM-DD HH:mm:ss` |
+| 最后编辑时间 | `updatedAt` | 180px | `YYYY-MM-DD HH:mm:ss` |
+| 操作 | — | 180px | 编辑 + 发布/下架按钮 |
+
+**搜索栏（3 个过滤条件，均发送到后端）：**
+
+| 控件 | 参数 | 说明 |
+|------|------|------|
+| Input（视频ID） | `id` | 纯数字，后端精确匹配 |
+| Input（标题） | `title` | 文本，后端 LIKE 模糊匹配 |
+| Select（状态） | `status` | 全部/已发布(1)/已下架(0) |
+
+**交互逻辑：**
+- 初始加载 `GET /api/admin/video/list?page=1&size=10`，按 `createdAt` 倒排
+- 搜索/过滤：重置页码为 1，带参数请求后端
+- 重置：清空所有搜索条件，重新加载
+- 点击 `[编辑]` → EditVideoModal 弹窗（修改标题/封面）
+- 点击 `[下架/发布]` → Modal.confirm → API 调用 → 刷新
+- 点击封面 → Modal 弹出 `<video>` 播放器
+- 点击 `[+ 上传视频]` → 跳转上传页
+- Token 过期 → Axios 响应拦截器 401 → 清除 token → 跳转 `/login`
+
+### Vite 代理配置
+
+```ts
+export default defineConfig({
+  server: {
+    port: 5173,
+    proxy: {
+      '/api':     { target: 'http://localhost:8082', changeOrigin: true },
+      '/uploads': { target: 'http://localhost:8082', changeOrigin: true },
+    },
+  },
+})
+```
+
+---
+
+## 微信小程序前端设计 (wechat-app)
 
 ### config.js
 
@@ -474,41 +701,15 @@ module.exports = {
 
 ### utils/api.js
 
-```js
-const cfg = require('../config')
-
-function call(service, method, path, data) {
-  const baseUrl = cfg[service + 'ServiceUrl']
-  return new Promise((resolve, reject) => {
-    wx.request({
-      url: `${baseUrl}${path}`,
-      method, data,
-      success: r => r.data.code === 200 ? resolve(r.data.data) : reject(r.data),
-      fail: reject
-    })
-  })
-}
-
-module.exports = {
-  callUser:      (m, p, d) => call('user',      m, p, d),
-  callAdmin:     (m, p, d) => call('admin',     m, p, d),
-  callRecommend: (m, p, d) => call('recommend', m, p, d),
-  callLog:       (m, p, d) => call('log',       m, p, d),
-}
-```
+多服务请求封装，通过 `call(service, method, path, data)` 统一调用。
 
 ### utils/reporter.js
 
 ```js
-const api = require('./api')
-
 function report(userId, videoId, action) {
-  if (!userId) return
   // login/refresh 与视频无关，videoId 传 null
   api.callLog('POST', '/api/log/action', { userId, videoId: videoId || 0, action })
-    .catch(() => {})
 }
-module.exports = { report }
 ```
 
 ### 页面 & 组件
@@ -550,39 +751,28 @@ module.exports = { report }
      → action="login"  → INSERT t_login_log
      → action="refresh" → INSERT t_refresh_log
      → 其他(action+videoId) → INSERT t_video_action_log
-     → 结束（不调任何其他服务）
 
-4. 管理员操作（工具接口）
-   视频管理服务 :8082
-     POST /api/admin/video/upload  → 上传
-     PUT  /api/admin/video/{id}    → 修改
-     POST /api/admin/video/{id}/offline → 下架
+4. 管理员登录
+   管理后台 → :8082 POST /api/admin/login → 返回 JWT token
+     → 前端存储 token → 后续请求携带 Bearer token
 
-5. 定时聚合（推荐服务内部，无外部调用）
+5. 视频管理
+   管理后台 → :8082 GET /api/admin/video/list (id/title/status)
+     → 渲染列表 + 分页
+   管理后台 → :8082 POST /api/admin/video/upload → 上传
+   管理后台 → :8082 PUT /api/admin/video/{id} → 编辑
+   管理后台 → :8082 POST /api/admin/video/{id}/publish|offline → 发布/下架
+
+6. 定时聚合（推荐服务内部）
    @Scheduled 每 5 分钟
-     → SELECT t_video_action_log 增量聚合（play/like/share/fav）
+     → SELECT t_video_action_log 增量聚合
      → UPDATE t_video 各计数
      → Redis ZADD video:popular
 
-6. 热门视频查询
+7. 热门视频查询
    视频推荐服务 :8083 GET /api/video/popular
      → Redis ZREVRANGE video:popular → 降级 MySQL
 ```
-
----
-
-## 实现顺序
-
-| 步骤 | 服务 | 内容 |
-|------|------|------|
-| 1 | 数据库 | 共享 `schema.sql` 建表 |
-| 2 | 用户服务 (8081) | 实体、Mapper、login 接口 |
-| 3 | 视频管理服务 (8082) | 实体、Mapper、upload/update/offline 接口、文件服务 |
-| 4 | 视频推荐服务 (8083) | 实体、Mapper、recommend/popular 接口、Redis 用户历史+缓存、定时聚合 |
-| 5 | 日志服务 (8084) | 三表实体/Mapper、action 接口、路由写库 |
-| 6 | 前端 | 项目骨架、config.js 四服务地址 |
-| 7 | 前端 | index + video-card + action-bar 组件 |
-| 8 | 联调 | 四服务启动，完整流程测试 |
 
 ---
 
@@ -605,7 +795,24 @@ module.exports = { report }
 
 ---
 
-## 注意事项
+## 实现顺序
+
+| 步骤 | 范围 | 内容 |
+|------|------|------|
+| 1 | 数据库 | 共享 `schema.sql` 建表 |
+| 2 | 用户服务 | 实体、Mapper、login 接口 |
+| 3 | 视频管理服务 | 实体、Mapper、upload/update/offline、文件服务、JWT 认证 |
+| 4 | 视频管理服务 | 分页列表搜索（id/title/status）、publish、合并 update |
+| 5 | 视频推荐服务 | 实体、Mapper、recommend/popular、Redis 用户历史+缓存、定时聚合 |
+| 6 | 日志服务 | 三表实体/Mapper、action 接口、路由写库 |
+| 7 | 微信小程序 | 项目骨架、config.js、index + video-card + action-bar |
+| 8 | 管理后台 | Vite + React 项目骨架、路由、AuthContext、Axios 拦截器 |
+| 9 | 管理后台 | LoginPage、VideoListPage + EditVideoModal、UploadPage |
+| 10 | 联调 | 四服务启动 + 两前端，完整流程测试 |
+
+---
+
+## 边界与约束
 
 | 项 | 说明 |
 |------|------|
@@ -614,6 +821,10 @@ module.exports = { report }
 | 计数最终一致 | 由推荐服务定时任务聚合 t_video_action_log，有 5 分钟延迟 |
 | Redis 降级 | 推荐服务 Redis 异常时自动降级 MySQL |
 | 日志异步 | `@EnableAsync` + `@Async`，不阻塞前端响应 |
-| 静态文件 | 视频/封面由管理服务 8082 提供，前端 URL 指向该地址 |
+| 静态文件 | 视频/封面由管理服务 8082 提供 |
 | 端口 | 8081/8082/8083/8084 |
-| 密码 | 走 `application.yml` + `${ENV_VAR}` |
+| 管理端认证 | 单账号（yml 配置），JWT 24h 过期，localStorage 存储 |
+| 认证范围 | 仅 `/api/admin/**` 需 JWT；`/uploads/**`、小程序接口不受影响 |
+| 文件大小 | 视频 ≤ 100MB，封面 ≤ 5MB |
+| 分页限制 | 默认每页 10 条 |
+| 已有接口兼容 | 微信小程序调用的接口不变，仅新增/增强管理端接口 |
