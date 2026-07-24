@@ -1,6 +1,5 @@
 package com.minispread.admin.controller;
 
-import com.minispread.admin.dto.VideoUpdateRequest;
 import com.minispread.admin.entity.Video;
 import com.minispread.admin.service.VideoAdminService;
 import lombok.RequiredArgsConstructor;
@@ -14,10 +13,11 @@ import java.util.Map;
 /**
  * 视频管理接口
  *
- * POST   /api/admin/video/upload   — 上传视频
- * PUT    /api/admin/video/{id}     — 修改标题
- * PUT    /api/admin/video/{id}/cover — 修改封面
- * POST   /api/admin/video/{id}/offline — 下架视频
+ * POST   /api/admin/video/upload     — 上传视频
+ * GET    /api/admin/video/list       — 分页列表 + 搜索
+ * PUT    /api/admin/video/{id}       — 修改视频（标题/封面）
+ * POST   /api/admin/video/{id}/publish  — 发布视频
+ * POST   /api/admin/video/{id}/offline  — 下架视频
  */
 @RestController
 @RequestMapping("/api/admin/video")
@@ -47,14 +47,33 @@ public class VideoAdminController {
     }
 
     /**
-     * 修改视频标题
+     * 分页查询视频列表（支持搜索）
+     */
+    @GetMapping("/list")
+    public ResponseEntity<Map<String, Object>> list(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String keyword) {
+
+        Map<String, Object> data = videoAdminService.listVideos(page, size, keyword);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("code", 200);
+        result.put("data", data);
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * 修改视频（合并标题和封面修改）
+     * title 和 coverFile 至少传一个
      */
     @PutMapping("/{id}")
     public ResponseEntity<Map<String, Object>> update(
             @PathVariable Long id,
-            @RequestBody VideoUpdateRequest request) {
+            @RequestParam(value = "title", required = false) String title,
+            @RequestParam(value = "coverFile", required = false) MultipartFile coverFile) {
 
-        Video video = videoAdminService.updateTitle(id, request.getTitle());
+        Video video = videoAdminService.update(id, title, coverFile);
 
         Map<String, Object> data = new HashMap<>();
         data.put("id", video.getId());
@@ -67,21 +86,15 @@ public class VideoAdminController {
     }
 
     /**
-     * 修改视频封面
+     * 发布视频（重新上架）
      */
-    @PutMapping("/{id}/cover")
-    public ResponseEntity<Map<String, Object>> updateCover(
-            @PathVariable Long id,
-            @RequestParam("coverFile") MultipartFile coverFile) {
-
-        Video video = videoAdminService.updateCover(id, coverFile);
-
-        Map<String, Object> data = new HashMap<>();
-        data.put("id", video.getId());
+    @PostMapping("/{id}/publish")
+    public ResponseEntity<Map<String, Object>> publish(@PathVariable Long id) {
+        videoAdminService.publish(id);
 
         Map<String, Object> result = new HashMap<>();
         result.put("code", 200);
-        result.put("data", data);
+        result.put("data", null);
         return ResponseEntity.ok(result);
     }
 

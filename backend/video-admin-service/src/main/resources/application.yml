@@ -9,6 +9,9 @@ spring:
     username: ${DB_USERNAME:root}
     password: ${DB_PASSWORD:root}
     driver-class-name: com.mysql.cj.jdbc.Driver
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Shanghai
   servlet:
     multipart:
       max-file-size: 100MB      # 视频文件大小限制
@@ -33,3 +36,11 @@ mini-spread:
 logging:
   level:
     com.minispread: debug
+
+# 管理员认证配置
+admin:
+  username: admin
+  password: admin123
+  jwt:
+    secret: mini-spread-admin-secret-key-2026
+    expiration: 86400000  # 24小时

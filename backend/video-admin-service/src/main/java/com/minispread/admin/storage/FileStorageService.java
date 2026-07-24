@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import javax.annotation.PostConstruct;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,6 +28,21 @@ public class FileStorageService {
 
     @Value("${mini-spread.upload.cover-dir}")
     private String coverDir;
+
+    private Path basePath;
+
+    /**
+     * 将相对路径转为绝对路径，避免 Tomcat 临时目录问题
+     */
+    @PostConstruct
+    public void init() {
+        Path path = Paths.get(uploadPath);
+        if (!path.isAbsolute()) {
+            path = Paths.get(System.getProperty("user.dir")).resolve(path);
+        }
+        this.basePath = path.toAbsolutePath().normalize();
+        log.info("文件存储根目录: {}", basePath);
+    }
 
     /**
      * 保存视频文件
@@ -51,8 +67,8 @@ public class FileStorageService {
      * 生成 UUID 文件名，保留原始扩展名
      */
     private String saveFile(MultipartFile file, String subDir) throws IOException {
-        // 确保目录存在
-        Path dirPath = Paths.get(uploadPath, subDir);
+        // 确保目录存在（基于绝对路径）
+        Path dirPath = basePath.resolve(subDir);
         Files.createDirectories(dirPath);
 
         // 生成唯一文件名: uuid.扩展名

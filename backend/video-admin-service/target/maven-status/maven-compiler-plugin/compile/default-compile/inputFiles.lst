@@ -1,9 +1,0 @@
-/Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service/src/main/java/com/minispread/admin/entity/Video.java
-/Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service/src/main/java/com/minispread/admin/service/VideoAdminService.java
-/Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service/src/main/java/com/minispread/admin/dto/VideoUpdateRequest.java
-/Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service/src/main/java/com/minispread/admin/storage/FileStorageService.java
-/Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service/src/main/java/com/minispread/admin/config/WebMvcConfig.java
-/Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service/src/main/java/com/minispread/admin/service/impl/VideoAdminServiceImpl.java
-/Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service/src/main/java/com/minispread/admin/AdminServiceApplication.java
-/Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service/src/main/java/com/minispread/admin/controller/VideoAdminController.java
-/Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service/src/main/java/com/minispread/admin/mapper/VideoMapper.java

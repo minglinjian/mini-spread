@@ -1,8 +1,10 @@
 package com.minispread.admin.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -68,10 +70,24 @@ public class Video {
     /**
      * 上传时间
      */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime createdAt;
 
     /**
      * 最后更新时间
      */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime updatedAt;
+
+    /**
+     * 封面完整 URL — 非数据库字段，列表查询时由服务层拼接
+     */
+    @TableField(exist = false)
+    private String coverUrl;
+
+    /**
+     * 视频完整 URL — 非数据库字段，列表查询时由服务层拼接
+     */
+    @TableField(exist = false)
+    private String videoUrl;
 }
