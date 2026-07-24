@@ -1,0 +1,45 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: video-recommend-service
+  datasource:
+    url: jdbc:mysql://localhost:3306/mini_spread?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:root}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  # Redis 配置（用户历史 + 热门缓存）
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 3000ms
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 8
+          min-idle: 0
+
+# MyBatis-Plus 配置（只读 t_video）
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    db-config:
+      id-type: auto
+
+# 视频管理服务地址（用于拼接前端 URL）
+mini-spread:
+  admin:
+    base-url: ${ADMIN_BASE_URL:http://localhost:8082}
+
+# 定时任务聚合间隔（毫秒）
+recommend:
+  aggregate:
+    interval-ms: 300000  # 5 分钟
+
+logging:
+  level:
+    com.minispread: debug

@@ -1,0 +1,9 @@
+com/minispread/admin/mapper/VideoMapper.class
+com/minispread/admin/AdminServiceApplication.class
+com/minispread/admin/entity/Video.class
+com/minispread/admin/storage/FileStorageService.class
+com/minispread/admin/config/WebMvcConfig.class
+com/minispread/admin/controller/VideoAdminController.class
+com/minispread/admin/service/VideoAdminService.class
+com/minispread/admin/dto/VideoUpdateRequest.class
+com/minispread/admin/service/impl/VideoAdminServiceImpl.class

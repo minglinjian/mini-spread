@@ -1,0 +1,7 @@
+{
+  "usingComponents": {
+    "video-card": "/components/video-card/video-card",
+    "action-bar": "/components/action-bar/action-bar"
+  },
+  "enablePullDownRefresh": true
+}

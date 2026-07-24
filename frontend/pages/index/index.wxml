@@ -1,0 +1,48 @@
+<!--
+  首页 — 视频流
+  使用 swiper 实现全屏纵向滑动视频流
+  每个 swiper-item 包含一个 video-card + action-bar
+-->
+<view class="page-container">
+  <!-- 加载中 -->
+  <view wx:if="{{loading}}" class="loading">
+    <text>加载中...</text>
+  </view>
+
+  <!-- 视频列表为空 -->
+  <view wx:elif="{{videos.length === 0}}" class="empty">
+    <text>暂无视频</text>
+  </view>
+
+  <!-- 视频流 -->
+  <swiper
+    wx:else
+    class="swiper-container"
+    vertical="{{true}}"
+    circular="{{false}}"
+    current="{{currentIndex}}"
+    bindchange="onSwiperChange"
+    bindtransition="onSwiperTransition"
+  >
+    <swiper-item wx:for="{{videos}}" wx:key="id" class="swiper-item">
+      <!-- 视频播放器 + 封面 + 进度条 -->
+      <video-card
+        video="{{item}}"
+        isActive="{{index === currentIndex}}"
+        bind:play="onVideoPlay"
+        bind:click="onVideoClick"
+      />
+
+      <!-- 右侧操作栏: 点赞/收藏/分享 -->
+      <action-bar
+        video="{{item}}"
+        userId="{{userId}}"
+      />
+    </swiper-item>
+  </swiper>
+
+  <!-- 触底加载提示 -->
+  <view wx:if="{{loadingMore}}" class="loading-more">
+    <text>加载更多...</text>
+  </view>
+</view>

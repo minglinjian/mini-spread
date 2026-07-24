@@ -1,0 +1,63 @@
+/**
+ * action-bar 样式
+ * 固定在屏幕右侧，垂直排列
+ */
+.action-bar {
+  position: absolute;
+  right: 20rpx;
+  bottom: 200rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  z-index: 30;
+}
+
+/* 单个操作项 */
+.action-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 40rpx;
+}
+
+/* 图标容器 */
+.icon-wrapper {
+  width: 80rpx;
+  height: 80rpx;
+  border-radius: 50%;
+  background-color: rgba(0, 0, 0, 0.4);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin-bottom: 8rpx;
+}
+
+.icon {
+  color: #ffffff;
+  font-size: 40rpx;
+}
+
+/* 点赞激活态 */
+.icon-wrapper.liked {
+  background-color: rgba(255, 80, 80, 0.6);
+}
+
+.icon-wrapper.liked .icon {
+  color: #ff4444;
+}
+
+/* 收藏激活态 */
+.icon-wrapper.faved {
+  background-color: rgba(255, 200, 50, 0.4);
+}
+
+.icon-wrapper.faved .icon {
+  color: #ffc832;
+}
+
+/* 计数文字 */
+.count {
+  color: #ffffff;
+  font-size: 22rpx;
+  text-shadow: 0 1rpx 2rpx rgba(0, 0, 0, 0.5);
+}

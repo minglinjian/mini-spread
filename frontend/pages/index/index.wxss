@@ -1,0 +1,44 @@
+/**
+ * 首页样式
+ */
+.page-container {
+  width: 100vw;
+  height: 100vh;
+  background-color: #000000;
+  overflow: hidden;
+}
+
+/* 全屏 swiper */
+.swiper-container {
+  width: 100%;
+  height: 100%;
+}
+
+.swiper-item {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+/* 加载中 */
+.loading,
+.empty {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100%;
+  color: #999999;
+  font-size: 28rpx;
+}
+
+/* 底部加载提示 */
+.loading-more {
+  position: absolute;
+  bottom: 40rpx;
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: #999999;
+  font-size: 24rpx;
+  z-index: 100;
+}

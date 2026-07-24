@@ -1,0 +1,51 @@
+<!--
+  video-card 组件
+  单个视频卡片: 封面 + 播放器 + 进度条 + 标题
+
+  props:
+    video    — 视频数据 { id, videoUrl, coverUrl, title, duration }
+    isActive — 是否为当前播放的视频
+-->
+<view class="card-container">
+  <!-- 视频播放器（全屏） -->
+  <video
+    id="video-{{video.id}}"
+    class="video-player"
+    src="{{video.videoUrl}}"
+    object-fit="contain"
+    direction="0"
+    show-center-play-btn="{{false}}"
+    show-play-btn="{{false}}"
+    enable-progress-gesture="{{false}}"
+    bindplay="onPlay"
+    bindpause="onPause"
+    bindtimeupdate="onTimeUpdate"
+    bindended="onEnded"
+    binderror="onError"
+  />
+
+  <!-- 封面图（未播放时覆盖在视频上方） -->
+  <image
+    wx:if="{{showCover}}"
+    class="cover-image"
+    src="{{video.coverUrl}}"
+    mode="aspectFill"
+    bindtap="togglePlay"
+  />
+
+  <!-- 底部信息区: 进度条 + 标题 -->
+  <view class="bottom-info">
+    <!-- 进度条 -->
+    <view class="progress-bar">
+      <view class="progress-fill" style="width: {{progress}}%"></view>
+    </view>
+
+    <!-- 标题 -->
+    <view class="video-title">{{video.title}}</view>
+  </view>
+
+  <!-- 播放/暂停 图标（中间） -->
+  <view wx:if="{{!isPlaying && !showCover}}" class="play-icon" bindtap="togglePlay">
+    <text class="icon-text">▶</text>
+  </view>
+</view>

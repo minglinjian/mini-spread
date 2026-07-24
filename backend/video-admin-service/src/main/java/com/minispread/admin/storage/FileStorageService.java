@@ -1,0 +1,75 @@
+package com.minispread.admin.storage;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.UUID;
+
+/**
+ * 本地文件存储服务
+ * 视频存 uploads/videos/，封面存 uploads/covers/
+ */
+@Slf4j
+@Service
+public class FileStorageService {
+
+    @Value("${mini-spread.upload.path}")
+    private String uploadPath;
+
+    @Value("${mini-spread.upload.video-dir}")
+    private String videoDir;
+
+    @Value("${mini-spread.upload.cover-dir}")
+    private String coverDir;
+
+    /**
+     * 保存视频文件
+     * @param file 上传的视频文件
+     * @return 相对路径，如 "videos/uuid.mp4"
+     */
+    public String saveVideo(MultipartFile file) throws IOException {
+        return saveFile(file, videoDir);
+    }
+
+    /**
+     * 保存封面图片
+     * @param file 上传的封面文件
+     * @return 相对路径，如 "covers/uuid.jpg"
+     */
+    public String saveCover(MultipartFile file) throws IOException {
+        return saveFile(file, coverDir);
+    }
+
+    /**
+     * 通用保存方法
+     * 生成 UUID 文件名，保留原始扩展名
+     */
+    private String saveFile(MultipartFile file, String subDir) throws IOException {
+        // 确保目录存在
+        Path dirPath = Paths.get(uploadPath, subDir);
+        Files.createDirectories(dirPath);
+
+        // 生成唯一文件名: uuid.扩展名
+        String originalName = file.getOriginalFilename();
+        String extension = "";
+        if (originalName != null && originalName.contains(".")) {
+            extension = originalName.substring(originalName.lastIndexOf("."));
+        }
+        String fileName = UUID.randomUUID().toString() + extension;
+
+        // 保存文件
+        Path filePath = dirPath.resolve(fileName);
+        file.transferTo(filePath.toFile());
+
+        log.info("文件保存成功: {}", filePath);
+
+        // 返回相对路径（用于存库和访问）
+        return subDir + "/" + fileName;
+    }
+}

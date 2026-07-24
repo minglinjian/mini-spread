@@ -1,0 +1,145 @@
+version: '3.8'
+
+services:
+  # ============================================================
+  # MySQL 8.0 — 共享数据库
+  # ============================================================
+  mysql:
+    image: mysql:8.0
+    container_name: mini-spread-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root123
+      MYSQL_DATABASE: mini_spread
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./backend/data/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot123"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - mini-spread-net
+
+  # ============================================================
+  # Redis 7 — 用户历史记录 + 热门视频缓存
+  # ============================================================
+  redis:
+    image: redis:7-alpine
+    container_name: mini-spread-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - mini-spread-net
+
+  # ============================================================
+  # 用户服务 :8081 — 登录/注册
+  # ============================================================
+  user-service:
+    build:
+      context: ./backend/user-service
+      dockerfile: Dockerfile
+    container_name: mini-spread-user
+    ports:
+      - "8081:8081"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/mini_spread?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+      DB_USERNAME: root
+      DB_PASSWORD: root123
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - mini-spread-net
+
+  # ============================================================
+  # 视频管理服务 :8082 — 上传/修改/下架/静态文件
+  # ============================================================
+  video-admin-service:
+    build:
+      context: ./backend/video-admin-service
+      dockerfile: Dockerfile
+    container_name: mini-spread-admin
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/mini_spread?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+      DB_USERNAME: root
+      DB_PASSWORD: root123
+    volumes:
+      - uploads_data:/app/uploads
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - mini-spread-net
+
+  # ============================================================
+  # 视频推荐服务 :8083 — 推荐列表/热门视频/定时聚合/Redis缓存
+  # ============================================================
+  video-recommend-service:
+    build:
+      context: ./backend/video-recommend-service
+      dockerfile: Dockerfile
+    container_name: mini-spread-recommend
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/mini_spread?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+      DB_USERNAME: root
+      DB_PASSWORD: root123
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      ADMIN_BASE_URL: http://video-admin-service:8082
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - mini-spread-net
+
+  # ============================================================
+  # 日志服务 :8084 — 行为日志接收/异步写入
+  # ============================================================
+  log-service:
+    build:
+      context: ./backend/log-service
+      dockerfile: Dockerfile
+    container_name: mini-spread-log
+    ports:
+      - "8084:8084"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/mini_spread?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+      DB_USERNAME: root
+      DB_PASSWORD: root123
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - mini-spread-net
+
+# ============================================================
+# 数据卷
+# ============================================================
+volumes:
+  mysql_data:
+  redis_data:
+  uploads_data:
+
+# ============================================================
+# 网络
+# ============================================================
+networks:
+  mini-spread-net:
+    driver: bridge

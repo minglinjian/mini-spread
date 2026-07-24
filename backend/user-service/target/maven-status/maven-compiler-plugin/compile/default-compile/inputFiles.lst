@@ -1,0 +1,8 @@
+/Users/jch/workspace/project/learning/mini-spread/backend/user-service/src/main/java/com/minispread/user/controller/UserController.java
+/Users/jch/workspace/project/learning/mini-spread/backend/user-service/src/main/java/com/minispread/user/service/impl/UserServiceImpl.java
+/Users/jch/workspace/project/learning/mini-spread/backend/user-service/src/main/java/com/minispread/user/service/UserService.java
+/Users/jch/workspace/project/learning/mini-spread/backend/user-service/src/main/java/com/minispread/user/dto/LoginRequest.java
+/Users/jch/workspace/project/learning/mini-spread/backend/user-service/src/main/java/com/minispread/user/UserServiceApplication.java
+/Users/jch/workspace/project/learning/mini-spread/backend/user-service/src/main/java/com/minispread/user/dto/LoginResponse.java
+/Users/jch/workspace/project/learning/mini-spread/backend/user-service/src/main/java/com/minispread/user/mapper/UserMapper.java
+/Users/jch/workspace/project/learning/mini-spread/backend/user-service/src/main/java/com/minispread/user/entity/User.java

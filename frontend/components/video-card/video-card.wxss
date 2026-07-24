@@ -1,0 +1,83 @@
+/**
+ * video-card 样式
+ */
+.card-container {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  background-color: #000000;
+}
+
+/* 视频播放器 — 全屏 */
+.video-player {
+  width: 100%;
+  height: 100%;
+}
+
+/* 封面图 — 覆盖在视频上方，播放后隐藏 */
+.cover-image {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 10;
+}
+
+/* 底部信息区 */
+.bottom-info {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 160rpx;  /* 给右侧操作栏留空间 */
+  padding: 20rpx 30rpx;
+  z-index: 20;
+}
+
+/* 进度条 */
+.progress-bar {
+  width: 100%;
+  height: 4rpx;
+  background-color: rgba(255, 255, 255, 0.3);
+  border-radius: 2rpx;
+  margin-bottom: 16rpx;
+}
+
+.progress-fill {
+  height: 100%;
+  background-color: #ffffff;
+  border-radius: 2rpx;
+  transition: width 0.3s linear;
+}
+
+/* 视频标题 */
+.video-title {
+  color: #ffffff;
+  font-size: 28rpx;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 1rpx 2rpx rgba(0, 0, 0, 0.5);
+}
+
+/* 播放图标（暂停时显示在中间） */
+.play-icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 120rpx;
+  height: 120rpx;
+  border-radius: 50%;
+  background-color: rgba(0, 0, 0, 0.5);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 15;
+}
+
+.icon-text {
+  color: #ffffff;
+  font-size: 48rpx;
+}
