@@ -53,9 +53,11 @@ public class VideoAdminController {
     public ResponseEntity<Map<String, Object>> list(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size,
-            @RequestParam(required = false) String keyword) {
+            @RequestParam(required = false) Long id,
+            @RequestParam(required = false) String title,
+            @RequestParam(required = false) Integer status) {
 
-        Map<String, Object> data = videoAdminService.listVideos(page, size, keyword);
+        Map<String, Object> data = videoAdminService.listVideos(page, size, id, title, status);
 
         Map<String, Object> result = new HashMap<>();
         result.put("code", 200);

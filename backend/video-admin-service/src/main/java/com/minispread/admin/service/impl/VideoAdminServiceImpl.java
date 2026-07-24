@@ -130,12 +130,12 @@ public class VideoAdminServiceImpl implements VideoAdminService {
      * 分页查询视频列表（支持搜索）
      */
     @Override
-    public Map<String, Object> listVideos(int page, int size, String keyword) {
-        String kw = (keyword != null && !keyword.trim().isEmpty()) ? keyword.trim() : null;
+    public Map<String, Object> listVideos(int page, int size, Long id, String title, Integer status) {
+        String tl = (title != null && !title.trim().isEmpty()) ? title.trim() : null;
 
         long offset = (long) (page - 1) * size;
-        List<Video> records = videoMapper.selectPageWithSearch(kw, offset, size);
-        long total = videoMapper.countWithSearch(kw);
+        List<Video> records = videoMapper.selectPageWithSearch(id, tl, status, offset, size);
+        long total = videoMapper.countWithSearch(id, tl, status);
 
         // 组装完整 URL
         for (Video v : records) {

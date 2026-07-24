@@ -10,14 +10,22 @@ export async function login(
   return res.data.data;
 }
 
-// 分页列表 + 搜索
+// 分页列表 + ID精确匹配 + 标题模糊搜索 + 状态过滤
 export async function listVideos(
   page: number,
   size: number,
-  keyword?: string
+  id?: number,
+  title?: string,
+  status?: number
 ): Promise<VideoPageResponse> {
   const res = await client.get('/admin/video/list', {
-    params: { page, size, keyword: keyword || undefined },
+    params: {
+      page,
+      size,
+      id: id || undefined,
+      title: title || undefined,
+      status: status !== undefined ? status : undefined,
+    },
   });
   return res.data.data;
 }

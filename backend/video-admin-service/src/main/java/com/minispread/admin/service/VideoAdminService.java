@@ -31,11 +31,13 @@ public interface VideoAdminService {
     void publish(Long id);
 
     /**
-     * 分页查询视频列表（支持搜索）
+     * 分页查询视频列表（支持 ID 精确匹配、标题模糊搜索、状态过滤）
      * @param page 页码，从 1 开始
      * @param size 每页条数
-     * @param keyword 搜索关键词（可选）
+     * @param id 视频 ID 精确匹配（可选）
+     * @param title 标题模糊搜索（可选）
+     * @param status 状态过滤：null=全部, 0=下架, 1=已发布（可选）
      * @return { records: [...], total: N, page: N, size: N }
      */
-    Map<String, Object> listVideos(int page, int size, String keyword);
+    Map<String, Object> listVideos(int page, int size, Long id, String title, Integer status);
 }
