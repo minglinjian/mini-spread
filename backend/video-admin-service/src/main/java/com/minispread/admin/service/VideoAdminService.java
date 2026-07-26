@@ -1,5 +1,6 @@
 package com.minispread.admin.service;
 
+import com.minispread.admin.dto.BatchUploadResult;
 import com.minispread.admin.entity.Video;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -40,4 +41,11 @@ public interface VideoAdminService {
      * @return { records: [...], total: N, page: N, size: N }
      */
     Map<String, Object> listVideos(int page, int size, Long id, String title, Integer status);
+
+    /**
+     * 批量上传视频 — 解析 CSV，从本地路径读取文件并入库
+     * @param file CSV 文件
+     * @return 批量上传结果（总数/成功数/失败明细）
+     */
+    BatchUploadResult batchUpload(MultipartFile file);
 }

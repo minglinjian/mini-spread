@@ -63,6 +63,37 @@ public class FileStorageService {
     }
 
     /**
+     * 从本地路径复制文件到 uploads 目录（批量上传用）
+     * @param sourcePath 源文件本地绝对路径
+     * @param subDir 目标子目录（videos 或 covers）
+     * @return 相对路径，如 "videos/uuid.mp4"
+     */
+    public String saveFromLocalPath(String sourcePath, String subDir) throws IOException {
+        Path source = Paths.get(sourcePath);
+        if (!Files.exists(source)) {
+            throw new IOException("文件不存在: " + sourcePath);
+        }
+
+        String fileName = source.getFileName().toString();
+        String extension = "";
+        int dot = fileName.lastIndexOf('.');
+        if (dot >= 0) {
+            extension = fileName.substring(dot);
+        }
+        String newName = UUID.randomUUID().toString() + extension;
+
+        Path dirPath = basePath.resolve(subDir);
+        Files.createDirectories(dirPath);
+
+        Path targetPath = dirPath.resolve(newName);
+        Files.copy(source, targetPath);
+
+        log.info("文件从 {} 复制到 {}", sourcePath, targetPath);
+
+        return subDir + "/" + newName;
+    }
+
+    /**
      * 通用保存方法
      * 生成 UUID 文件名，保留原始扩展名
      */

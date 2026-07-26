@@ -76,3 +76,20 @@ export async function offlineVideo(id: number): Promise<void> {
 export async function publishVideo(id: number): Promise<void> {
   await client.post(`/admin/video/${id}/publish`);
 }
+
+// 批量上传结果类型
+export interface BatchUploadResult {
+  total: number;
+  success: number;
+  failures: Array<{ line: number; title: string; reason: string }>;
+}
+
+// 批量上传
+export async function batchUpload(file: File): Promise<BatchUploadResult> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const res = await client.post('/admin/video/batch-upload', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return res.data.data;
+}

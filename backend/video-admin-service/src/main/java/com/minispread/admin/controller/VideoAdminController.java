@@ -1,5 +1,6 @@
 package com.minispread.admin.controller;
 
+import com.minispread.admin.dto.BatchUploadResult;
 import com.minispread.admin.entity.Video;
 import com.minispread.admin.service.VideoAdminService;
 import lombok.RequiredArgsConstructor;
@@ -13,11 +14,12 @@ import java.util.Map;
 /**
  * 视频管理接口
  *
- * POST   /api/admin/video/upload     — 上传视频
- * GET    /api/admin/video/list       — 分页列表 + 搜索
- * PUT    /api/admin/video/{id}       — 修改视频（标题/封面）
- * POST   /api/admin/video/{id}/publish  — 发布视频
- * POST   /api/admin/video/{id}/offline  — 下架视频
+ * POST   /api/admin/video/upload       — 上传视频
+ * GET    /api/admin/video/list         — 分页列表 + 搜索
+ * PUT    /api/admin/video/{id}         — 修改视频（标题/封面）
+ * POST   /api/admin/video/{id}/publish — 发布视频
+ * POST   /api/admin/video/{id}/offline — 下架视频
+ * POST   /api/admin/video/batch-upload — 批量上传（CSV）
  */
 @RestController
 @RequestMapping("/api/admin/video")
@@ -97,6 +99,21 @@ public class VideoAdminController {
         Map<String, Object> result = new HashMap<>();
         result.put("code", 200);
         result.put("data", null);
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * 批量上传视频 — 上传 CSV 文件，逐行解析并入库
+     */
+    @PostMapping("/batch-upload")
+    public ResponseEntity<Map<String, Object>> batchUpload(
+            @RequestParam("file") MultipartFile file) {
+
+        BatchUploadResult data = videoAdminService.batchUpload(file);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("code", 200);
+        result.put("data", data);
         return ResponseEntity.ok(result);
     }
 

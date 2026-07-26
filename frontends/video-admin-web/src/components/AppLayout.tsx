@@ -4,6 +4,7 @@ import { Layout, Menu, Button, theme } from 'antd';
 import {
   VideoCameraOutlined,
   UploadOutlined,
+  CloudUploadOutlined,
   LogoutOutlined,
 } from '@ant-design/icons';
 import { useAuth } from '../context/AuthContext';
@@ -30,9 +31,18 @@ export default function AppLayout() {
       icon: <UploadOutlined />,
       label: '上传视频',
     },
+    {
+      key: '/videos/upload/batch',
+      icon: <CloudUploadOutlined />,
+      label: '批量上传',
+    },
   ];
 
-  const selectedKey = location.pathname === '/videos/upload' ? '/videos/upload' : '/videos';
+  const selectedKey = (() => {
+    if (location.pathname.startsWith('/videos/upload/batch')) return '/videos/upload/batch';
+    if (location.pathname.startsWith('/videos/upload')) return '/videos/upload';
+    return '/videos';
+  })();
 
   const handleLogout = () => {
     logout();
