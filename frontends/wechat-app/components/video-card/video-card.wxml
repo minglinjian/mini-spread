@@ -1,6 +1,6 @@
 <!--
   video-card 组件
-  单个视频卡片: 封面 + 播放器 + 进度条 + 标题
+  单个视频卡片: 封面 + 播放器 + 进度条 + 标题 + 错误处理
 
   props:
     video    — 视频数据 { id, videoUrl, coverUrl, title, duration }
@@ -8,10 +8,12 @@
 -->
 <view class="card-container">
   <!-- 视频播放器（全屏） -->
+  <!-- poster 属性：原生封面兜底，当自定义 cover-image 加载失败时仍能显示封面 -->
   <video
     id="video-{{video.id}}"
     class="video-player"
     src="{{video.videoUrl}}"
+    poster="{{coverFailed ? video.coverUrl : ''}}"
     object-fit="contain"
     direction="0"
     show-center-play-btn="{{false}}"
@@ -24,12 +26,13 @@
     binderror="onError"
   />
 
-  <!-- 封面图（未播放时覆盖在视频上方） -->
+  <!-- 封面图（覆盖在视频上方，播放或出错后隐藏） -->
   <image
-    wx:if="{{showCover}}"
+    wx:if="{{showCover && !coverFailed}}"
     class="cover-image"
     src="{{video.coverUrl}}"
     mode="aspectFill"
+    binderror="onCoverError"
     bindtap="togglePlay"
   />
 
@@ -44,8 +47,19 @@
     <view class="video-title">{{video.title}}</view>
   </view>
 
-  <!-- 播放/暂停 图标（中间） -->
+  <!-- 播放/暂停图标（中间） -->
   <view wx:if="{{!isPlaying && !showCover}}" class="play-icon" bindtap="togglePlay">
     <text class="icon-text">▶</text>
+  </view>
+
+  <!-- 错误提示 + 重试 -->
+  <view wx:if="{{showError}}" class="error-overlay" bindtap="retry">
+    <view class="error-box">
+      <text class="error-icon">⚠️</text>
+      <text class="error-text">{{errorMsg}}</text>
+      <view class="retry-btn">
+        <text>点击重试</text>
+      </view>
+    </view>
   </view>
 </view>

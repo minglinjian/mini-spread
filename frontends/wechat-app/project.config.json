@@ -28,7 +28,7 @@
     }
   },
   "compileType": "miniprogram",
-  "libVersion": "3.0.0",
+  "libVersion": "3.17.0",
   "condition": {},
   "simulatorPluginLibVersion": {},
   "packOptions": {

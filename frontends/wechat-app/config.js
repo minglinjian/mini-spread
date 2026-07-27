@@ -1,19 +1,24 @@
 /**
  * 后端服务地址配置
  *
- * 开发环境: 本地 localhost
- * 生产环境: 替换为实际部署地址
+ * 模拟器调试: 用 localhost（电脑本机）
+ * 手机预览:   用局域网 IP（手机和电脑连同一 WiFi）
+ * 生产环境:   替换为实际域名
+ *
+ * ⚠️ 手机预览时请确认:
+ *    1. 手机和电脑在同一 WiFi 下
+ *    2. 电脑防火墙允许 8081-8084 端口入站
  */
 module.exports = {
   // 用户服务 — 登录/注册
-  userServiceUrl: 'http://localhost:8081',
+  userServiceUrl: 'http://192.168.1.8:8081',
 
   // 视频管理服务 — 上传/修改/下架/静态文件
-  adminServiceUrl: 'http://localhost:8082',
+  adminServiceUrl: 'http://192.168.1.8:8082',
 
   // 视频推荐服务 — 推荐列表/热门视频
-  recommendServiceUrl: 'http://localhost:8083',
+  recommendServiceUrl: 'http://192.168.1.8:8083',
 
   // 日志服务 — 行为上报
-  logServiceUrl: 'http://localhost:8084'
+  logServiceUrl: 'http://192.168.1.8:8084'
 }

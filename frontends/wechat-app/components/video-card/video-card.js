@@ -5,6 +5,7 @@
  * - 视频播放/暂停控制
  * - 封面显示/隐藏
  * - 进度条更新
+ * - 错误处理与重试
  * - 播放/点击事件冒泡给父页面（用于日志上报）
  */
 Component({
@@ -26,11 +27,20 @@ Component({
     /** 是否正在播放 */
     isPlaying: false,
 
-    /** 是否显示封面（未播放时显示） */
+    /** 是否显示封面（未播放或出错时显示） */
     showCover: true,
 
     /** 播放进度 0-100 */
     progress: 0,
+
+    /** 是否显示错误状态 */
+    showError: false,
+
+    /** 错误信息 */
+    errorMsg: '',
+
+    /** 封面图是否加载失败 */
+    coverFailed: false,
 
     /** 视频上下文（用于控制播放） */
     _videoContext: null
@@ -51,15 +61,18 @@ Component({
       }
 
       if (val) {
-        // 激活: 播放
+        // 激活: 播放，清除之前的错误状态
+        this.setData({ showError: false, errorMsg: '' })
         this.data._videoContext.play()
       } else {
-        // 非激活: 暂停，重置状态
+        // 非激活: 暂停，重置所有状态
         this.data._videoContext.pause()
         this.setData({
           isPlaying: false,
           showCover: true,
-          progress: 0
+          progress: 0,
+          showError: false,
+          errorMsg: ''
         })
       }
     }
@@ -68,12 +81,14 @@ Component({
   methods: {
     /**
      * 视频开始播放
-     * 隐藏封面，冒泡事件给父页面
+     * 隐藏封面和错误，冒泡事件给父页面
      */
     onPlay() {
       this.setData({
         isPlaying: true,
-        showCover: false
+        showCover: false,
+        showError: false,
+        errorMsg: ''
       })
 
       // 冒泡: 通知父页面视频开始播放（用于日志上报）
@@ -113,9 +128,51 @@ Component({
 
     /**
      * 视频播放出错
+     * 显示错误状态，隐藏封面让用户看到重试按钮
      */
     onError(e) {
       console.error('视频播放错误:', e.detail)
+
+      // 提取错误信息
+      let errorMsg = '视频加载失败'
+      if (e.detail && e.detail.errMsg) {
+        errorMsg = e.detail.errMsg
+      }
+
+      this.setData({
+        isPlaying: false,
+        showCover: false,   // 隐藏封面，露出错误提示和重试按钮
+        showError: true,
+        errorMsg: errorMsg
+      })
+    },
+
+    /**
+     * 封面图加载失败
+     * 标记封面失败，回退到原生 poster 属性
+     */
+    onCoverError() {
+      console.warn('封面图加载失败:', this.properties.video.coverUrl)
+      this.setData({ coverFailed: true })
+    },
+
+    /**
+     * 重试加载视频
+     */
+    retry() {
+      if (!this.data._videoContext) {
+        this.data._videoContext = wx.createVideoContext(
+          'video-' + this.properties.video.id, this
+        )
+      }
+
+      this.setData({
+        showError: false,
+        errorMsg: '',
+        showCover: false
+      })
+
+      this.data._videoContext.play()
     },
 
     /**
@@ -126,6 +183,12 @@ Component({
         this.data._videoContext = wx.createVideoContext(
           'video-' + this.properties.video.id, this
         )
+      }
+
+      // 如果处于错误状态，走重试逻辑
+      if (this.data.showError) {
+        this.retry()
+        return
       }
 
       if (this.data.isPlaying) {
