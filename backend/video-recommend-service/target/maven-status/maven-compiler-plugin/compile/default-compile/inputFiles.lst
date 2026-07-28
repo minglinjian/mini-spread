@@ -4,7 +4,6 @@
 /Users/jch/workspace/project/learning/mini-spread/backend/video-recommend-service/src/main/java/com/minispread/recommend/service/RecommendService.java
 /Users/jch/workspace/project/learning/mini-spread/backend/video-recommend-service/src/main/java/com/minispread/recommend/entity/Video.java
 /Users/jch/workspace/project/learning/mini-spread/backend/video-recommend-service/src/main/java/com/minispread/recommend/mapper/VideoMapper.java
-/Users/jch/workspace/project/learning/mini-spread/backend/video-recommend-service/src/main/java/com/minispread/recommend/schedule/CountAggregateJob.java
 /Users/jch/workspace/project/learning/mini-spread/backend/video-recommend-service/src/main/java/com/minispread/recommend/dto/VideoVO.java
 /Users/jch/workspace/project/learning/mini-spread/backend/video-recommend-service/src/main/java/com/minispread/recommend/config/RedisConfig.java
 /Users/jch/workspace/project/learning/mini-spread/backend/video-recommend-service/src/main/java/com/minispread/recommend/controller/RecommendController.java

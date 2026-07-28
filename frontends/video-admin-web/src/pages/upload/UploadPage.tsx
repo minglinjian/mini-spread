@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Form, Input, Upload, Button, message, Card } from 'antd';
 import { UploadOutlined } from '@ant-design/icons';
-import { uploadVideo } from '../../api/video';
+import { prepareUpload, saveVideo, uploadToCos } from '../../api/video';
 
 export default function UploadPage() {
   const navigate = useNavigate();
@@ -23,7 +23,7 @@ export default function UploadPage() {
       return false;
     }
     setVideoFile(file);
-    return false; // 阻止自动上传
+    return false;
   };
 
   const beforeCoverUpload = (file: File): boolean => {
@@ -58,7 +58,23 @@ export default function UploadPage() {
 
     setLoading(true);
     try {
-      await uploadVideo(title.trim(), videoFile, coverFile);
+      // 1. 获取预签名上传 URL
+      const { videoKey, coverKey, videoUploadUrl, coverUploadUrl } =
+        await prepareUpload(
+          title.trim(),
+          getExtension(videoFile.name),
+          getExtension(coverFile.name)
+        );
+
+      // 2. 直传视频和封面到 COS（并行）
+      await Promise.all([
+        uploadToCos(videoUploadUrl, videoFile),
+        uploadToCos(coverUploadUrl, coverFile),
+      ]);
+
+      // 3. 通知服务端保存记录
+      await saveVideo(title.trim(), videoKey, coverKey);
+
       message.success('上传成功');
       navigate('/videos');
     } catch {
@@ -69,7 +85,7 @@ export default function UploadPage() {
   };
 
   return (
-    <Card title="上传视频" style={{ maxWidth: 600 }}>
+    <Card title="上传视频（直传 COS）" style={{ maxWidth: 600 }}>
       <Form form={form} layout="vertical" onFinish={handleSubmit}>
         <Form.Item
           name="title"
@@ -113,10 +129,16 @@ export default function UploadPage() {
 
         <Form.Item>
           <Button type="primary" htmlType="submit" loading={loading} block size="large">
-            上传
+            上传（直传 COS，不消耗 CVM 带宽）
           </Button>
         </Form.Item>
       </Form>
     </Card>
   );
+}
+
+/** 获取文件扩展名，如 ".mp4" */
+function getExtension(filename: string): string {
+  const dot = filename.lastIndexOf('.');
+  return dot >= 0 ? filename.substring(dot) : '';
 }

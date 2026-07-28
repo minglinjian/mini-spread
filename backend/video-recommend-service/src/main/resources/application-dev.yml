@@ -1,0 +1,2 @@
+mini-spread:
+  cdn-domain: ${COS_CDN_DOMAIN:https://mini-spread-dev-1250000000.cos.ap-guangzhou.myqcloud.com}

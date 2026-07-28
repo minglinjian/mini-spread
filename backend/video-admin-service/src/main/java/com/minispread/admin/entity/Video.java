@@ -28,12 +28,12 @@ public class Video {
     private String title;
 
     /**
-     * 封面图本地路径
+     * 封面图 COS key
      */
     private String coverPath;
 
     /**
-     * 视频文件本地路径
+     * 视频文件 COS key
      */
     private String filePath;
 

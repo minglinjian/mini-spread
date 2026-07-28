@@ -1,6 +1,9 @@
 package com.minispread.admin.controller;
 
 import com.minispread.admin.dto.BatchUploadResult;
+import com.minispread.admin.dto.PrepareUploadRequest;
+import com.minispread.admin.dto.PrepareUploadResponse;
+import com.minispread.admin.dto.SaveVideoRequest;
 import com.minispread.admin.entity.Video;
 import com.minispread.admin.service.VideoAdminService;
 import lombok.RequiredArgsConstructor;
@@ -38,6 +41,38 @@ public class VideoAdminController {
             @RequestParam("coverFile") MultipartFile coverFile) {
 
         Video video = videoAdminService.upload(title, videoFile, coverFile);
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("id", video.getId());
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("code", 200);
+        result.put("data", data);
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * 准备上传 — 前端直传 COS 前获取预签名 URL 和 COS key
+     * POST /api/admin/video/prepare-upload
+     */
+    @PostMapping("/prepare-upload")
+    public ResponseEntity<Map<String, Object>> prepareUpload(@RequestBody PrepareUploadRequest req) {
+        PrepareUploadResponse resp = videoAdminService.prepareUpload(
+                req.getTitle(), req.getVideoExt(), req.getCoverExt());
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("code", 200);
+        result.put("data", resp);
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * 保存视频记录 — 前端直传 COS 成功后保存数据库
+     * POST /api/admin/video/save
+     */
+    @PostMapping("/save")
+    public ResponseEntity<Map<String, Object>> saveVideo(@RequestBody SaveVideoRequest req) {
+        Video video = videoAdminService.saveVideo(req.getTitle(), req.getVideoKey(), req.getCoverKey());
 
         Map<String, Object> data = new HashMap<>();
         data.put("id", video.getId());

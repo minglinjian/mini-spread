@@ -30,8 +30,8 @@ public class RecommendServiceImpl implements RecommendService {
     private final VideoMapper videoMapper;
     private final VideoCache videoCache;
 
-    @Value("${mini-spread.admin.base-url}")
-    private String adminBaseUrl;
+    @Value("${mini-spread.cdn-domain}")
+    private String cdnDomain;
 
     /**
      * 获取个性化推荐
@@ -56,7 +56,7 @@ public class RecommendServiceImpl implements RecommendService {
 
         // 4. 转换为 VO（拼接完整 URL）
         List<VideoVO> voList = videos.stream()
-                .map(v -> VideoVO.from(v, adminBaseUrl))
+                .map(v -> VideoVO.from(v, cdnDomain))
                 .collect(Collectors.toList());
 
         // 5. 判断是否还有更多（简单判断：返回数量等于请求数量则认为还有）
@@ -87,7 +87,7 @@ public class RecommendServiceImpl implements RecommendService {
     public List<VideoVO> getPopular(int size) {
         List<Video> videos = videoCache.getPopularVideos(size);
         return videos.stream()
-                .map(v -> VideoVO.from(v, adminBaseUrl))
+                .map(v -> VideoVO.from(v, cdnDomain))
                 .collect(Collectors.toList());
     }
 }

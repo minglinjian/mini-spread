@@ -44,7 +44,7 @@ App({
    * POST /api/user/login
    */
   doLogin(code) {
-    api.callUser('POST', '/api/user/login', { code })
+    api.call('POST', '/api/user/login', { code })
       .then(data => {
         this.globalData.userId = data.userId
         wx.setStorageSync('userId', data.userId)

@@ -30,7 +30,7 @@ export async function listVideos(
   return res.data.data;
 }
 
-// 上传视频
+// 上传视频（服务端中转，已废弃）
 export async function uploadVideo(
   title: string,
   videoFile: File,
@@ -45,6 +45,49 @@ export async function uploadVideo(
     headers: { 'Content-Type': 'multipart/form-data' },
   });
   return res.data.data;
+}
+
+// 预签名上传响应
+export interface PrepareUploadData {
+  videoKey: string;
+  coverKey: string;
+  videoUploadUrl: string;
+  coverUploadUrl: string;
+}
+
+// 准备上传 — 获取预签名 URL
+export async function prepareUpload(
+  title: string,
+  videoExt: string,
+  coverExt: string
+): Promise<PrepareUploadData> {
+  const res = await client.post('/admin/video/prepare-upload', {
+    title, videoExt, coverExt,
+  });
+  return res.data.data;
+}
+
+// 保存视频记录 — 直传 COS 成功后通知服务端
+export async function saveVideo(
+  title: string,
+  videoKey: string,
+  coverKey: string
+): Promise<{ id: number }> {
+  const res = await client.post('/admin/video/save', {
+    title, videoKey, coverKey,
+  });
+  return res.data.data;
+}
+
+// 直传文件到 COS 预签名 URL
+export async function uploadToCos(url: string, file: File): Promise<void> {
+  await fetch(url, {
+    method: 'PUT',
+    body: file,
+    headers: {
+      'Content-Type': file.type,
+    },
+  });
 }
 
 // 修改视频（标题和/或封面）

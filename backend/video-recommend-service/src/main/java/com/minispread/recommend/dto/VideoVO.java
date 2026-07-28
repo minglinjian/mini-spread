@@ -23,14 +23,14 @@ public class VideoVO {
     private Integer playCount;
 
     /**
-     * 从 Video 实体转换，拼接管理服务地址
+     * 从 Video 实体转换，拼接 CDN 域名
      */
-    public static VideoVO from(Video video, String adminBaseUrl) {
+    public static VideoVO from(Video video, String cdnDomain) {
         return new VideoVO(
                 video.getId(),
                 video.getTitle(),
-                adminBaseUrl + "/uploads/" + video.getCoverPath(),
-                adminBaseUrl + "/uploads/" + video.getFilePath(),
+                cdnDomain + "/" + video.getCoverPath(),
+                cdnDomain + "/" + video.getFilePath(),
                 video.getDuration(),
                 video.getLikeCount(),
                 video.getShareCount(),

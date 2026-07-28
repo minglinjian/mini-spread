@@ -1,10 +1,10 @@
-package com.minispread.recommend.schedule;
+package com.minispread.job.schedule;
 
-import com.minispread.recommend.cache.VideoCache;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
@@ -15,7 +15,7 @@ import java.util.Map;
  * 计数聚合定时任务
  *
  * 每 5 分钟执行一次:
- * 1. 从 t_video_action_log 增量聚合 play/like/share/fav 计数
+ * 1. 从 t_video_action_log 聚合 play/like/share/fav 计数
  * 2. 批量更新 t_video 对应计数字段
  * 3. 按 play_count 重建 Redis 热门 ZSet
  *
@@ -26,20 +26,20 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class CountAggregateJob {
 
+    private static final String POPULAR_KEY = "video:popular";
+
     private final JdbcTemplate jdbcTemplate;
-    private final VideoCache videoCache;
+    private final StringRedisTemplate redisTemplate;
 
     /**
      * 每 5 分钟执行一次增量聚合
-     * fixedDelay: 上次执行完成后等待 5 分钟再执行
      */
-    @Scheduled(fixedDelayString = "${recommend.aggregate.interval-ms}")
+    @Scheduled(fixedDelayString = "${job.aggregate.interval-ms}")
     public void aggregate() {
         log.info("===== 定时聚合开始 =====");
 
         try {
             // 1. 从日志表聚合各 action 计数
-            //    生产环境可记录 lastRunTime 做增量，学习项目直接全量聚合
             String sql = "SELECT video_id, action, COUNT(*) AS cnt " +
                     "FROM t_video_action_log " +
                     "GROUP BY video_id, action";
@@ -86,7 +86,7 @@ public class CountAggregateJob {
                 int playCount = ((Number) row.get("play_count")).intValue();
                 scores.put(videoId, (double) playCount);
             }
-            videoCache.updatePopularScores(scores);
+            updatePopularScores(scores);
 
             log.info("定时聚合完成: 更新 {} 个视频, 热门缓存 {} 条", videoStats.size(), scores.size());
 
@@ -95,5 +95,19 @@ public class CountAggregateJob {
         }
 
         log.info("===== 定时聚合结束 =====");
+    }
+
+    /**
+     * 更新热门视频 ZSet — 先清空再写入
+     */
+    private void updatePopularScores(Map<Long, Double> videoScores) {
+        try {
+            redisTemplate.delete(POPULAR_KEY);
+            videoScores.forEach((videoId, score) ->
+                    redisTemplate.opsForZSet().add(POPULAR_KEY, String.valueOf(videoId), score));
+            log.info("热门视频缓存已更新, 共 {} 条", videoScores.size());
+        } catch (Exception e) {
+            log.warn("Redis 更新热门视频失败", e);
+        }
     }
 }

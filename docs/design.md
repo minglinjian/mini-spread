@@ -23,7 +23,9 @@
 | 缓存 | Redis | 热门视频缓存（推荐服务定时任务写入） |
 | 定时任务 | Spring `@Scheduled` | 推荐服务定时聚合日志 → 更新计数 → 写 Redis |
 | 服务调用 | 无 | 4 个服务完全独立，不互调 |
-| 文件存储 | 本地文件系统 | 视频/封面存放管理服务 `uploads/` |
+| 文件存储 | 腾讯云 COS + CDN | 视频/封面存放 COS，CDN 加速访问 |
+| 文件上传 | 预签名 URL 前端直传 | 视频数据不经过 CVM，零带宽消耗 |
+| 反向代理 | Nginx | 统一 443 入口，HTTPS 终止，路由分发 |
 | 认证（管理端）| JWT (jjwt 0.12) | 后台登录鉴权，拦截器校验 Bearer Token |
 | HTTP 客户端（管理端）| Axios | 拦截器统一注入 JWT |
 | 构建 | Maven / Vite | 后端 Maven，前端 Vite |
@@ -33,23 +35,44 @@
 ## 服务拆分
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                   微信小程序前端 (wechat-app)                      │
-│                   PC 管理后台 (video-admin-web)                   │
-└──┬──────────┬──────────────────┬──────────────────┬─────────────┘
-   │ :8081    │ :8082            │ :8083            │ :8084
-   ▼          ▼                  ▼                  ▼
-┌───────┐ ┌──────────┐ ┌──────────────┐ ┌──────────┐
-│ 用户   │ │ 视频管理  │ │  视频推荐     │ │ 日志服务  │
-│ 服务   │ │ 服务      │ │  服务        │ │          │
-│:8081  │ │:8082      │ │  :8083       │ │:8084     │
-└───┬───┘ └─────┬─────┘ └──────┬───────┘ └────┬─────┘
-    │            │              │               │
-    └────────────┼──────────────┼───────────────┘
-                 ▼              ▼
-            ┌────────────────────────┐
-            │        MySQL           │  (共享数据库)
-            └────────────────────────┘
+┌──────────────────────────────────────────────────────────────────┐
+│                   微信小程序前端 (wechat-app)                       │
+│                   PC 管理后台 (video-admin-web)                    │
+└──────────────────────────┬───────────────────────────────────────┘
+                           │ HTTPS (备案域名)
+                   ┌───────┴──────────┐
+                   │  CDN             │── 封面/视频 ──▶ 腾讯 COS
+                   │  cdn.example.com │    (公共读)
+                   └──────────────────┘
+                           │
+                   ┌───────┴──────────────────────────────────┐
+                   │  CVM — Nginx :80/:443                     │
+                   │  api.example.com                          │
+                   │                                           │
+                   │  /api/user/*   → user-service:8081        │
+                   │  /api/admin/*  → video-admin-service:8082 │
+                   │  /api/video/*  → recommend-service:8083   │
+                   │  /api/log/*    → log-service:8084         │
+                   │                                           │
+                   │  job-service:8085 (内部，无 HTTP API)      │
+                   │  @Scheduled 定时聚合 + 写 Redis            │
+                   └───────┬──────────────────────────────────┘
+                           │
+           ┌───────────────┼───────────────┐
+           ▼               ▼               ▼
+    ┌──────────┐   ┌──────────────┐   ┌──────────┐
+    │ 用户服务  │   │ 视频管理服务   │   │ 日志服务  │
+    │  :8081   │   │  :8082        │   │  :8084   │
+    └────┬─────┘   └──────┬───────┘   └────┬─────┘
+         │                │                │
+         └────────────────┼────────────────┘
+                          │
+              ┌───────────┴───────────┐
+              ▼                       ▼
+         ┌────────┐            ┌──────────┐
+         │ MySQL  │            │  Redis   │
+         │(CVM裸装)│            │(CVM裸装)  │
+         └────────┘            └──────────┘
 
 推荐服务内部:
   @Scheduled 定时任务 ──► 聚合 t_video_action_log
@@ -57,16 +80,17 @@
                        ──► 写入 Redis video:popular
 ```
 
-> **关键设计：4 个服务之间无任何 REST 调用。** 日志服务只负责写日志，计数和热门排行由推荐服务的定时任务通过 SQL 聚合实现。
+> **部署方式**：5 个服务 + Nginx 通过 Docker Compose 运行在腾讯云 CVM，MySQL/Redis 裸装在 CVM（后续可平滑迁移 TencentDB）。封面/视频通过预签名 URL 前端直传 COS，CDN 加速访问。视频数据不经过 CVM，零带宽消耗。job-service 纯后台运行，无 HTTP 端点。
 
 ### 各服务职责
 
 | 服务 | 端口 | 职责 | 拥有数据表 |
 |------|------|------|-----------|
 | **用户服务** | 8081 | 用户登录、注册、新用户判断 | `t_user` |
-| **视频管理服务** | 8082 | 上传、下架、发布、修改、分页列表搜索、JWT 登录认证、静态文件服务 | `t_video` |
-| **视频推荐服务** | 8083 | 推荐列表、热门视频、历史过滤（Redis）、Redis 缓存、定时聚合计数 | — |
+| **视频管理服务** | 8082 | 上传、下架、发布、修改、分页列表搜索、JWT 登录认证 | `t_video` |
+| **视频推荐服务** | 8083 | 推荐列表、热门视频、历史过滤、Redis 缓存 | — |
 | **日志服务** | 8084 | 行为日志接收、异步写入（纯上报，不计数不统计） | `t_login_log`, `t_refresh_log`, `t_video_action_log` |
+| **定时任务服务** | 8085 | 定时聚合 t_video_action_log → 更新计数 → 写 Redis 热门 ZSet | — |
 
 ---
 
@@ -74,49 +98,85 @@
 
 ```
 mini-spread/
+├── config/
+│   ├── nginx.conf                  # Nginx HTTPS + 反向代理
+│   └── ssl/                        # SSL 证书
+│
 ├── backend/
 │   ├── user-service/               # 用户服务 (8081)
 │   │   ├── pom.xml
-│   │   └── src/main/java/com/minispread/user/
-│   │       ├── UserServiceApplication.java
-│   │       ├── controller/UserController.java
-│   │       ├── service/UserService.java + impl/
-│   │       ├── mapper/UserMapper.java
-│   │       ├── entity/User.java
-│   │       └── dto/LoginRequest.java, LoginResponse.java
+│   │   └── src/main/
+│   │       ├── java/com/minispread/user/
+│   │       │   ├── UserServiceApplication.java
+│   │       │   ├── controller/UserController.java
+│   │       │   ├── service/UserService.java + impl/
+│   │       │   ├── mapper/UserMapper.java
+│   │       │   ├── entity/User.java
+│   │       │   └── dto/LoginRequest.java, LoginResponse.java
+│   │       └── resources/
+│   │           ├── application.yml           # 公共配置
+│   │           ├── application-dev.yml       # 本地开发
+│   │           └── application-prod.yml      # 生产环境
 │   │
 │   ├── video-admin-service/        # 视频管理服务 (8082)
 │   │   ├── pom.xml
-│   │   └── src/main/java/com/minispread/admin/
-│   │       ├── AdminServiceApplication.java
-│   │       ├── controller/
-│   │       │   ├── VideoAdminController.java  # 视频 CRUD + 列表 + 发布/下架
-│   │       │   └── AuthController.java        # 管理员登录
-│   │       ├── service/VideoAdminService.java + impl/
-│   │       ├── mapper/VideoMapper.java        # 分页搜索 + ID/标题/状态过滤
-│   │       ├── entity/Video.java
-│   │       ├── config/
-│   │       │   ├── WebMvcConfig.java          # 静态资源映射 + 拦截器注册
-│   │       │   ├── JwtUtil.java               # JWT 工具类
-│   │       │   └── JwtAuthInterceptor.java    # JWT 拦截器
-│   │       ├── storage/FileStorageService.java
-│   │       └── dto/
+│   │   └── src/main/
+│   │       ├── java/com/minispread/admin/
+│   │       │   ├── AdminServiceApplication.java
+│   │       │   ├── controller/
+│   │       │   │   ├── VideoAdminController.java    # CRUD + 列表 + 直传
+│   │       │   │   └── AuthController.java          # 管理员登录
+│   │       │   ├── service/VideoAdminService.java + impl/
+│   │       │   ├── mapper/VideoMapper.java
+│   │       │   ├── entity/Video.java
+│   │       │   ├── config/
+│   │       │   │   ├── CosConfig.java               # COS 配置 + 预签名
+│   │       │   │   ├── WebMvcConfig.java
+│   │       │   │   ├── JwtUtil.java
+│   │       │   │   └── JwtAuthInterceptor.java
+│   │       │   ├── storage/
+│   │       │   │   └── CosStorageService.java       # COS 存储 + 直传
+│   │       │   └── dto/
+│   │       │       ├── PrepareUploadRequest.java     # 直传：请求
+│   │       │       ├── PrepareUploadResponse.java    # 直传：响应
+│   │       │       └── SaveVideoRequest.java         # 直传：保存
+│   │       └── resources/
+│   │           ├── application.yml
+│   │           ├── application-dev.yml
+│   │           └── application-prod.yml
 │   │
 │   ├── video-recommend-service/     # 视频推荐服务 (8083)
 │   │   ├── pom.xml
-│   │   └── src/main/java/com/minispread/recommend/
-│   │       ├── RecommendServiceApplication.java
-│   │       ├── controller/RecommendController.java
-│   │       ├── service/RecommendService.java + impl/
-│   │       ├── mapper/VideoMapper.java
-│   │       ├── entity/Video.java
-│   │       ├── cache/VideoCache.java
-│   │       ├── config/RedisConfig.java
-│   │       ├── schedule/CountAggregateJob.java
-│   │       └── dto/VideoVO.java
+│   │   └── src/main/
+│   │       ├── java/com/minispread/recommend/
+│   │       │   ├── RecommendServiceApplication.java
+│   │       │   ├── controller/RecommendController.java
+│   │       │   ├── service/RecommendService.java + impl/
+│   │       │   ├── mapper/VideoMapper.java
+│   │       │   ├── entity/Video.java
+│   │       │   ├── cache/VideoCache.java
+│   │       │   ├── config/RedisConfig.java
+│   │       │   ├── schedule/CountAggregateJob.java
+│   │       │   └── dto/VideoVO.java
+│   │       └── resources/
+│   │           ├── application.yml
+│   │           ├── application-dev.yml
+│   │           └── application-prod.yml
 │   │
 │   ├── log-service/                # 日志服务 (8084)
-│   │   └── ...
+│   │   └── ...（同上结构，dev/prod profile）
+│   │
+│   ├── job-service/                # 定时任务服务 (8085)
+│   │   ├── pom.xml
+│   │   └── src/main/
+│   │       ├── java/com/minispread/job/
+│   │       │   ├── JobServiceApplication.java
+│   │       │   ├── config/RedisConfig.java
+│   │       │   └── schedule/CountAggregateJob.java
+│   │       └── resources/
+│   │           ├── application.yml
+│   │           ├── application-dev.yml
+│   │           └── application-prod.yml
 │   │
 │   └── data/
 │       └── schema.sql              # 共享建表 SQL
@@ -124,13 +184,13 @@ mini-spread/
 ├── frontends/
 │   ├── wechat-app/                 # 微信小程序
 │   │   ├── app.js / app.json / app.wxss
-│   │   ├── config.js               # 4 个服务地址
+│   │   ├── config.js               # baseUrl（统一 Nginx 入口）
 │   │   ├── pages/index/            # 视频流首页
 │   │   ├── components/
 │   │   │   ├── video-card/
 │   │   │   └── action-bar/
 │   │   └── utils/
-│   │       ├── api.js              # 多服务请求封装
+│   │       ├── api.js              # 统一 call(method, path, data)
 │   │       └── reporter.js         # 日志上报封装
 │   │
 │   └── video-admin-web/           # PC 管理后台
@@ -138,30 +198,31 @@ mini-spread/
 │       ├── vite.config.ts          # 代理 /api → :8082
 │       ├── src/
 │       │   ├── main.tsx
-│       │   ├── App.tsx             # 路由配置
+│       │   ├── App.tsx
 │       │   ├── api/
 │       │   │   ├── client.ts       # Axios + JWT 拦截器
-│       │   │   └── video.ts        # 视频管理 API
-│       │   ├── context/
-│       │   │   └── AuthContext.tsx  # 登录态管理
+│       │   │   └── video.ts        # 视频管理 API（含直传）
+│       │   ├── context/AuthContext.tsx
 │       │   ├── components/
-│       │   │   ├── AppLayout.tsx    # 侧边栏 + 顶栏
-│       │   │   └── AuthGuard.tsx    # 路由守卫
+│       │   │   ├── AppLayout.tsx
+│       │   │   └── AuthGuard.tsx
 │       │   ├── pages/
 │       │   │   ├── login/LoginPage.tsx
 │       │   │   ├── videos/
-│       │   │   │   ├── VideoListPage.tsx   # 列表 + 搜索 + 过滤
-│       │   │   │   └── EditVideoModal.tsx  # 编辑弹窗
-│       │   │   └── upload/UploadPage.tsx
+│       │   │   │   ├── VideoListPage.tsx
+│       │   │   │   └── EditVideoModal.tsx
+│       │   │   └── upload/
+│       │   │       ├── UploadPage.tsx         # 直传 COS
+│       │   │       └── BatchUploadPage.tsx
 │       │   └── types/video.ts
 │
 ├── docs/
 │   ├── design.md                   # 本文档（项目总设计）
 │   └── superpowers/specs/
-│       ├── 2026-07-03-v1-design.md         # 原始设计（v1 快照）
-│       └── 2026-07-24-video-admin-web-design.md  # 管理后台详细设计
+│       └── 2026-07-28-tencent-cloud-cvm-cos-redesign.md  # 云迁移详细设计
 │
-└── docker-compose.yml
+├── .env.example                    # 环境变量模板
+└── docker-compose.yml              # 生产编排（Nginx + 5 服务）
 ```
 
 ---
@@ -242,7 +303,7 @@ mini-spread/
 
 ## API 接口设计
 
-### 一、用户服务 (localhost:8081)
+### 一、用户服务 (:8081)
 
 #### 1. 用户登录/注册
 ```
@@ -264,7 +325,7 @@ POST /api/user/login
 
 ---
 
-### 二、视频管理服务 (localhost:8082)
+### 二、视频管理服务 (Nginx → :8082)
 
 #### 2. 管理员登录
 ```
@@ -283,13 +344,42 @@ Content-Type: application/json
 - 登录成功生成 JWT token，有效期 24h
 - 后续所有 `/api/admin/**` 请求（除 `/api/admin/login`）需携带 `Authorization: Bearer <token>`
 
-#### 3. 上传视频
+#### 3. 上传视频（推荐：直传方案）
+```
+POST /api/admin/video/prepare-upload
+Content-Type: application/json
+
+请求: { "title": "...", "videoExt": ".mp4", "coverExt": ".jpg" }
+
+响应:
+{
+  "code": 200,
+  "data": {
+    "videoKey": "videos/uuid.mp4",
+    "coverKey": "covers/uuid.jpg",
+    "videoUploadUrl": "https://bucket.cos.ap-guangzhou.myqcloud.com/videos/uuid.mp4?sign=...",
+    "coverUploadUrl": "https://bucket.cos.ap-guangzhou.myqcloud.com/covers/uuid.jpg?sign=..."
+  }
+}
+```
+逻辑：CVM 生成 COS key + 10 分钟预签名 PUT URL，SecretKey 不出 CVM。前端拿到 URL 后直接 PUT 文件到 COS。
+
+#### 3b. 保存视频记录（直传完成后）
+```
+POST /api/admin/video/save
+Content-Type: application/json
+
+请求: { "title": "...", "videoKey": "videos/uuid.mp4", "coverKey": "covers/uuid.jpg" }
+响应: { "code": 200, "data": { "id": 1 } }
+```
+逻辑：前端直传 COS 成功后调用，写入 `t_video`，status 默认 1（已发布）。
+
+#### 3c. 上传视频（服务端中转，兼容保留）
 ```
 POST /api/admin/video/upload
 ```
 请求：`multipart/form-data`，字段 `title` + `videoFile` + `coverFile`
-响应：`{ "code": 200, "data": { "id": 1 } }`
-逻辑：保存文件到 `uploads/videos/` 和 `uploads/covers/`，写入 `t_video`，status 默认 1（已发布）。
+逻辑：文件经 CVM → COS SDK 上传到 COS（会消耗 CVM 带宽）。
 
 #### 4. 视频分页列表 + 搜索 + 状态过滤
 ```
@@ -315,9 +405,9 @@ id 和 title 可单独或组合使用。
       {
         "id": 1, "title": "视频标题",
         "coverPath": "covers/uuid.jpg",
-        "coverUrl": "http://localhost:8082/uploads/covers/uuid.jpg",
+        "coverUrl": "https://cdn.example.com/covers/uuid.jpg",
         "filePath": "videos/uuid.mp4",
-        "videoUrl": "http://localhost:8082/uploads/videos/uuid.mp4",
+        "videoUrl": "https://cdn.example.com/videos/uuid.mp4",
         "duration": 30,
         "likeCount": 100, "shareCount": 50,
         "favCount": 30, "playCount": 1000,
@@ -359,15 +449,14 @@ POST /api/admin/video/{id}/offline
 ```
 逻辑：`UPDATE t_video SET status = 0 WHERE id = ?`，同时更新 `updated_at`。
 
-#### 8. 静态文件服务
-`GET /uploads/**` → 映射本地 `./uploads/` 目录，无需认证。
+#### 8. 静态文件（历史保留）
+视频/封面已全部迁移到 COS + CDN，前端直接访问 CDN URL，不再需要本地静态文件服务。
 
 ### JWT 认证流程
 
 ```
 请求 → JwtAuthInterceptor.preHandle()
   ├─ 路径匹配 /api/admin/login → 放行
-  ├─ 路径匹配 /uploads/**      → 放行（静态资源，不走拦截器）
   ├─ Header 无 Authorization   → 401
   ├─ Token 过期或无效           → 401
   └─ Token 有效                → 放行
@@ -378,13 +467,12 @@ POST /api/admin/video/{id}/offline
 | 接口 | 需认证 | 说明 |
 |------|--------|------|
 | `POST /api/admin/login` | 否 | 登录接口 |
-| `GET /uploads/**` | 否 | 静态文件 |
-| 其他 `/api/admin/**` | 是 | 需 Authorization Header |
+| 其他 `/api/admin/**` | 是 | 含直传端点 prepare-upload / save |
 | `/api/user/**`、`/api/video/**`、`/api/log/**` | 否 | 小程序接口不受影响 |
 
 ---
 
-### 三、视频推荐服务 (localhost:8083)
+### 三、视频推荐服务 (:8083)
 
 #### 9. 获取推荐视频列表（核心接口）
 ```
@@ -397,8 +485,8 @@ GET /api/video/recommend?userId=1&page=1&size=10
   "data": {
     "list": [{
       "id": 1, "title": "视频标题",
-      "coverUrl": "http://localhost:8082/uploads/covers/1.jpg",
-      "videoUrl": "http://localhost:8082/uploads/videos/1.mp4",
+      "coverUrl": "https://cdn.example.com/covers/1.jpg",
+      "videoUrl": "https://cdn.example.com/videos/1.mp4",
       "duration": 30,
       "likeCount": 100, "shareCount": 50,
       "favCount": 30, "playCount": 1000
@@ -421,7 +509,7 @@ GET /api/video/popular?size=10
 
 ---
 
-### 四、日志服务 (localhost:8084)
+### 四、日志服务 (:8084)
 
 #### 11. 上报行为日志
 ```
@@ -446,6 +534,60 @@ POST /api/log/action
 
 ---
 
+### 五、定时任务服务 (8085)
+
+独立后台服务，无 HTTP 端点，纯定时任务。从推荐服务拆分出来，职责单一。
+
+```
+job-service/
+└── src/main/java/com/minispread/job/
+    ├── JobServiceApplication.java  # @EnableScheduling，无 @RestController
+    ├── config/RedisConfig.java     # Redis 连接配置
+    └── schedule/
+        └── CountAggregateJob.java  # 每 5 分钟聚合 + 写 Redis
+```
+
+#### 定时聚合逻辑
+
+```
+@Scheduled(fixedDelay=5min)
+CountAggregateJob.aggregate()
+  1. SELECT video_id, action, COUNT(*) FROM t_video_action_log GROUP BY video_id, action
+  2. 按 video_id 汇总 like/share/fav/play 次数
+  3. UPDATE t_video SET like_count=?, share_count=?, fav_count=?, play_count=? WHERE id=?
+  4. SELECT id, play_count FROM t_video WHERE status=1 ORDER BY play_count DESC LIMIT 100
+  5. Redis ZADD video:popular (先 DEL 再批量 ZADD)
+```
+
+#### 依赖
+
+| 依赖 | 用途 |
+|------|------|
+| JdbcTemplate | 读 t_video_action_log + 写 t_video 计数 |
+| StringRedisTemplate | 写 Redis video:popular ZSet |
+| MySQL 连接 | 同其他服务，共享 mini_spread 库 |
+| Redis 连接 | 同推荐服务，共享 Redis |
+
+#### 配置
+
+```yaml
+server:
+  port: 8085
+
+spring:
+  application:
+    name: job-service
+  # 无 spring-boot-starter-web — 不启动 Tomcat
+  main:
+    web-application-type: none
+
+job:
+  aggregate:
+    interval-ms: 300000  # 5 分钟
+```
+
+---
+
 ## 各服务详细设计
 
 ### 1. 用户服务 (8081)
@@ -462,6 +604,42 @@ UserController
 
 ### 2. 视频管理服务 (8082)
 
+#### 文件存储：腾讯云 COS + CDN
+
+视频和封面存储到腾讯云 COS（对象存储），通过 CDN 加速访问。代码统一走 COS SDK，dev/prod 通过 Spring Profile 切换不同 COS Bucket 配置。
+
+```
+CosConfig (@ConfigurationProperties "mini-spread.cos")
+  ├── secretId / secretKey  → 通过 .env 注入，不入 git
+  ├── region / bucket       → 按环境配置不同 Bucket
+  ├── cdnDomain             → CDN 域名，拼接返回给前端的 URL
+  └── @Bean COSClient       → 全局单例，提供 COS API 调用
+```
+
+#### 上传流程：预签名 URL 前端直传
+
+视频数据不经过 CVM，零带宽消耗。SecretKey 永远只在 CVM 内存中使用。
+
+```
+管理后台浏览器                    CVM (api.example.com)             腾讯 COS
+   │                                  │                               │
+   │─① POST /api/admin/video/prepare-upload ─→                        │
+   │   {title, videoExt, coverExt}    │  用 SecretKey 生成            │
+   │                                  │  10 分钟预签名 PUT URL         │
+   │←② {videoKey, coverKey,          │                               │
+   │     videoUploadUrl, coverUploadUrl}                              │
+   │                                  │                               │
+   │─③ PUT videoUploadUrl ──────────────────────────────────────────→│
+   │─③ PUT coverUploadUrl ──────────────────────────────────────────→│
+   │   (视频数据直传，不经过 CVM)                                      │
+   │                                  │                               │
+   │─④ POST /api/admin/video/save ──→│                               │
+   │   {title, videoKey, coverKey}    │  写入 t_video                 │
+   │←⑤ {id: 1} ─────────────────────│                               │
+```
+
+#### 接口
+
 ```
 AuthController
   POST /api/admin/login
@@ -470,28 +648,27 @@ AuthController
     → return { token }
 
 VideoAdminController
-  POST   /api/admin/video/upload
-    → 接收 multipart: title, videoFile, coverFile
-    → FileStorageService.save → filePath, coverPath
+  POST   /api/admin/video/prepare-upload   # 新：获取预签名 URL
+    → 接收 {title, videoExt, coverExt}
+    → CosStorageService.generateKey() + generatePresignedUrl()
+    → 返回 {videoKey, coverKey, videoUploadUrl, coverUploadUrl}
+
+  POST   /api/admin/video/save             # 新：直传完成后保存记录
+    → 接收 {title, videoKey, coverKey}
     → videoMapper.insert(Video) [status=1]
+    → return { id }
 
-  GET    /api/admin/video/list
-    → 接收 page, size, id, title, status
-    → videoMapper.selectPageWithSearch(id, title, status, offset, size)
-    → videoMapper.countWithSearch(id, title, status)
-    → 组装 coverUrl/videoUrl → 返回分页结果
+  POST   /api/admin/video/upload           # 保留：服务端中转上传（兼容）
 
-  PUT    /api/admin/video/{id}
-    → 接收 title, coverFile（均可选，至少一个）
-    → videoMapper.updateById(Video)
+  GET    /api/admin/video/list             # 分页列表 + 搜索（不变）
+    → videoMapper.selectPageWithSearch()
+    → 拼接 CDN URL: cdnDomain + "/" + coverPath
 
-  POST   /api/admin/video/{id}/publish
-    → video.setStatus(1), video.setUpdatedAt(now)
-    → videoMapper.updateById(video)
+  PUT    /api/admin/video/{id}             # 修改标题/封面
 
-  POST   /api/admin/video/{id}/offline
-    → video.setStatus(0), video.setUpdatedAt(now)
-    → videoMapper.updateById(video)
+  POST   /api/admin/video/{id}/publish     # 发布
+
+  POST   /api/admin/video/{id}/offline     # 下架
 ```
 
 **VideoMapper 核心查询：**
@@ -520,22 +697,61 @@ long countWithSearch(
     @Param("status") Integer status);
 ```
 
-**管理端新增文件：**
+**管理端文件清单：**
 
 | 文件 | 说明 |
 |------|------|
+| `config/CosConfig.java` | COS 配置类，读取密钥 + 创建 COSClient Bean |
 | `config/JwtUtil.java` | JWT 生成、校验、解析工具类 |
 | `config/JwtAuthInterceptor.java` | 拦截器：校验 `Authorization: Bearer <token>` |
-| `config/WebMvcConfig.java` | 修改：注册拦截器，放行 `/api/admin/login` |
+| `config/WebMvcConfig.java` | 拦截器注册 + CORS 配置 |
+| `storage/CosStorageService.java` | COS 上传/删除 + 预签名 URL 生成 |
 | `controller/AuthController.java` | `POST /api/admin/login` |
-| `dto/AdminLoginRequest.java` | 登录请求体 |
-| `dto/AdminLoginResponse.java` | 登录响应体 |
+| `controller/VideoAdminController.java` | CRUD + 直传端点 |
+| `dto/PrepareUploadRequest.java` | 直传：预签名请求 |
+| `dto/PrepareUploadResponse.java` | 直传：预签名响应 |
+| `dto/SaveVideoRequest.java` | 直传：保存记录请求 |
 
-```java
-// WebMvcConfig — 静态资源映射
-registry.addResourceHandler("/uploads/**")
-        .addResourceLocations("file:./uploads/");
+### 配置管理：.env + Spring Profile
+
+所有敏感信息（数据库密码、COS 密钥等）通过 `.env` → Docker Compose `environment` → Spring `${}` 三级链路注入，不入 git。
+
+**`.env` 文件（不入 git，模板见 `.env.example`）：**
+
+```bash
+# 运行模式（dev=本地, prod=生产）
+SPRING_PROFILES_ACTIVE=prod
+
+# MySQL（CVM 裸装，后续可切 TencentDB）
+MYSQL_HOST=10.0.0.4
+MYSQL_PORT=3306
+MYSQL_DATABASE=mini_spread
+MYSQL_USERNAME=mini_spread
+MYSQL_PASSWORD=<密码>
+
+# Redis（CVM 裸装，后续可切 TencentDB Redis）
+REDIS_HOST=10.0.0.4
+REDIS_PORT=6379
+REDIS_PASSWORD=<密码>
+
+# 腾讯云 COS
+COS_SECRET_ID=AKIDxxxx
+COS_SECRET_KEY=xxxx
+COS_REGION=ap-guangzhou
+COS_BUCKET=mini-spread-prod-1250000000
+COS_CDN_DOMAIN=https://cdn.example.com
+
+# 管理后台认证
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=<密码>
+JWT_SECRET=<JWT密钥>
 ```
+
+**服务配置分层（以 video-admin-service 为例）：**
+
+- `application.yml` — 公共配置，所有 `${VAR:默认值}` 有本地默认值
+- `application-dev.yml` — 覆盖 COS 为开发 Bucket + 本地 localhost 默认值
+- `application-prod.yml` — 无默认值，强制从环境变量读取
 
 ### 3. 视频推荐服务 (8083)
 
@@ -543,11 +759,10 @@ registry.addResourceHandler("/uploads/**")
 RecommendController
   GET /api/video/recommend
     → recommendService.getRecommend(userId, page, size)
-      → seenIds = redisTemplate.opsForSet().members("user:history:" + userId)
+      → seenIds = VideoCache.getSeenVideoIds(userId) → Redis SMEMBERS
       → videos = videoMapper.selectExcluding(seenIds, page, size)
-      → redisTemplate.opsForSet().add("user:history:" + userId, videoIds)
-      → redisTemplate.expire("user:history:" + userId, 24, TimeUnit.HOURS)
-      → return videos → VideoVO 列表
+      → VideoCache.addSeenVideoIds(userId, videoIds) → Redis SADD + EXPIRE
+      → return videos → VideoVO 列表（拼接 CDN 域名）
 
   GET /api/video/popular
     → videoCache.getPopularVideos(size)
@@ -555,22 +770,7 @@ RecommendController
       → catch → MySQL ORDER BY play_count DESC
 ```
 
-**定时聚合任务：**
-
-```java
-@Component
-public class CountAggregateJob {
-
-    @Scheduled(fixedDelay = 300_000)  // 每 5 分钟
-    public void aggregate() {
-        // 1. 从 t_video_action_log 聚合各 action 计数（增量）
-        // 2. 批量更新 t_video 的 like/share/fav/play_count
-        // 3. 按 play_count 重算 Redis sorted set
-    }
-}
-```
-
-> 计数是最终一致性的，定时任务周期内会有延迟，适合学习项目。
+> **定时聚合已拆分到 job-service (8085)。** 推荐服务只读 Redis，不写。计数最终一致性由 job-service 的 @Scheduled 保证。
 
 ### 4. 日志服务 (8084)
 
@@ -677,8 +877,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api':     { target: 'http://localhost:8082', changeOrigin: true },
-      '/uploads': { target: 'http://localhost:8082', changeOrigin: true },
+      '/api': { target: 'http://localhost:8082', changeOrigin: true },
     },
   },
 })
@@ -692,16 +891,30 @@ export default defineConfig({
 
 ```js
 module.exports = {
-  userServiceUrl:      'http://localhost:8081',
-  adminServiceUrl:     'http://localhost:8082',
-  recommendServiceUrl: 'http://localhost:8083',
-  logServiceUrl:       'http://localhost:8084'
+  // 统一入口 — Nginx 反向代理后不再区分端口
+  baseUrl: 'https://api.example.com',
 }
 ```
 
 ### utils/api.js
 
-多服务请求封装，通过 `call(service, method, path, data)` 统一调用。
+```js
+// 统一 call(method, path, data) — web-vitals 请求走 Nginx
+const config = require('../config')
+
+function call(method, path, data) {
+  return new Promise((resolve, reject) => {
+    wx.request({
+      url: config.baseUrl + path,
+      method: method,
+      data: method === 'GET' ? undefined : data,
+      header: { 'Content-Type': 'application/json' },
+      success: res => { /* ... */ },
+      fail: reject
+    })
+  })
+}
+```
 
 ### utils/reporter.js
 
@@ -724,8 +937,8 @@ function report(userId, videoId, action) {
 
 | 操作 | 调用 |
 |------|------|
-| 登录 | `callUser('POST', '/api/user/login', {code})` + `reporter.report(userId, null, 'login')` |
-| 加载推荐视频流 | `callRecommend('GET', '/api/video/recommend?userId=...')` |
+| 登录 | `api.call('POST', '/api/user/login', {code})` + `reporter.report(userId, null, 'login')` |
+| 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...')` |
 | 滑动曝光 | `reporter.report(userId, videoId, 'exposure')` |
 | 下拉刷新 | `reporter.report(userId, null, 'refresh')` |
 | 点赞/收藏/分享/播放 | `reporter.report(userId, videoId, action)` |
@@ -744,7 +957,7 @@ function report(userId, videoId, action) {
      → Redis SMEMBERS user:history:{userId} → 已下发视频ID
      → SELECT t_video WHERE id NOT IN (...) AND status=1
      → Redis SADD user:history:{userId} + EXPIRE 24h
-     → 返回列表（视频URL指向管理服务 :8082）
+     → 返回列表（视频/封面 URL 指向 CDN）
 
 3. 用户行为上报
    日志服务 :8084 POST /api/log/action
@@ -758,16 +971,18 @@ function report(userId, videoId, action) {
 
 5. 视频管理
    管理后台 → :8082 GET /api/admin/video/list (id/title/status)
-     → 渲染列表 + 分页
-   管理后台 → :8082 POST /api/admin/video/upload → 上传
+     → 渲染列表 + 分页（封面/视频 URL 指向 CDN）
+   管理后台 → :8082 POST /api/admin/video/prepare-upload → 获取预签名 URL
+   管理后台 → 直传 PUT 视频/封面到 COS（不经过 CVM）
+   管理后台 → :8082 POST /api/admin/video/save → 保存数据库记录
    管理后台 → :8082 PUT /api/admin/video/{id} → 编辑
    管理后台 → :8082 POST /api/admin/video/{id}/publish|offline → 发布/下架
 
-6. 定时聚合（推荐服务内部）
+6. 定时聚合（job-service 内部）
    @Scheduled 每 5 分钟
-     → SELECT t_video_action_log 增量聚合
+     → SELECT t_video_action_log 聚合
      → UPDATE t_video 各计数
-     → Redis ZADD video:popular
+     → Redis ZADD video:popular（供推荐服务读取）
 
 7. 热门视频查询
    视频推荐服务 :8083 GET /api/video/popular
@@ -795,20 +1010,230 @@ function report(userId, videoId, action) {
 
 ---
 
-## 实现顺序
+## 部署指南
 
-| 步骤 | 范围 | 内容 |
-|------|------|------|
-| 1 | 数据库 | 共享 `schema.sql` 建表 |
-| 2 | 用户服务 | 实体、Mapper、login 接口 |
-| 3 | 视频管理服务 | 实体、Mapper、upload/update/offline、文件服务、JWT 认证 |
-| 4 | 视频管理服务 | 分页列表搜索（id/title/status）、publish、合并 update |
-| 5 | 视频推荐服务 | 实体、Mapper、recommend/popular、Redis 用户历史+缓存、定时聚合 |
-| 6 | 日志服务 | 三表实体/Mapper、action 接口、路由写库 |
-| 7 | 微信小程序 | 项目骨架、config.js、index + video-card + action-bar |
-| 8 | 管理后台 | Vite + React 项目骨架、路由、AuthContext、Axios 拦截器 |
-| 9 | 管理后台 | LoginPage、VideoListPage + EditVideoModal、UploadPage |
-| 10 | 联调 | 四服务启动 + 两前端，完整流程测试 |
+### 环境要求
+
+| 组件 | 本地开发 | 腾讯云 CVM 生产 |
+|------|----------|-----------------|
+| JDK | 8+ | 8+（`yum install java-1.8.0-openjdk-devel`） |
+| Maven | 3.6+ | 3.6+ |
+| Node.js | 18+ | 18+（管理后台构建用） |
+| Docker | 20+ | 20+（`yum install docker`） |
+| Docker Compose | v2 | v2 |
+| MySQL | 8.x（本地 Docker 或裸装） | 8.x（CVM 裸装 `yum install mysql-server`） |
+| Redis | 7.x（本地 Docker 或裸装） | 7.x（CVM 裸装 `yum install redis`） |
+| 域名 | — | 已备案域名，DNS 指向 CVM 公网 IP |
+| SSL 证书 | — | 腾讯云免费证书或 Let's Encrypt |
+
+### 本地开发部署
+
+#### 1. 准备 MySQL 和 Redis
+
+```bash
+# 使用 Docker（推荐）
+docker run -d --name mysql-dev -p 3306:3306 \
+  -e MYSQL_ROOT_PASSWORD=root \
+  -e MYSQL_DATABASE=mini_spread \
+  mysql:8.0
+
+docker run -d --name redis-dev -p 6379:6379 redis:7-alpine
+```
+
+#### 2. 初始化数据库
+
+```bash
+mysql -h127.0.0.1 -uroot -proot mini_spread < backend/data/schema.sql
+```
+
+#### 3. 配置 .env
+
+```bash
+cp .env.example .env
+# 编辑 .env，填入腾讯云 COS 密钥（本地也用 COS）
+# SPRING_PROFILES_ACTIVE=dev 使用开发 Bucket
+```
+
+#### 4. 构建并启动后端
+
+```bash
+# 编译所有服务
+cd backend/user-service && mvn clean package -DskipTests && cd ../..
+cd backend/video-admin-service && mvn clean package -DskipTests && cd ../..
+cd backend/video-recommend-service && mvn clean package -DskipTests && cd ../..
+cd backend/log-service && mvn clean package -DskipTests && cd ../..
+
+# 启动所有服务（dev profile，端口直接暴露）
+docker compose up -d
+```
+
+#### 5. 启动前端
+
+```bash
+# 管理后台
+cd frontends/video-admin-web && npm install && npm run dev
+# → http://localhost:5173
+
+# 微信小程序
+# 用微信开发者工具打开 frontends/wechat-app 目录
+```
+
+#### 6. 验证
+
+```bash
+# 检查 4 个服务健康状态
+curl http://localhost:8081/actuator/health  # 用户服务
+curl http://localhost:8083/api/video/recommend?userId=1&page=1  # 推荐服务
+curl http://localhost:8082/api/admin/video/list?page=1  # 管理服务
+curl -X POST http://localhost:8084/api/log/action \
+  -H 'Content-Type: application/json' \
+  -d '{"userId":1,"videoId":1,"action":"play"}'  # 日志服务
+```
+
+---
+
+### 腾讯云 CVM 部署（生产）
+
+#### 1. CVM 初始化
+
+```bash
+# 系统：CentOS 7.9 / Ubuntu 22.04
+# 安全组：开放 80、443（Nginx）；3306、6379 仅内网
+
+# 安装基础依赖
+yum install -y java-1.8.0-openjdk-devel git nginx docker
+systemctl enable --now docker
+```
+
+#### 2. 安装和配置 MySQL
+
+```bash
+# CentOS
+yum install -y mysql-server
+systemctl enable --now mysqld
+
+# 获取初始密码
+grep 'temporary password' /var/log/mysqld.log
+
+# 创建数据库和用户
+mysql -uroot -p <<SQL
+CREATE DATABASE mini_spread CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'mini_spread'@'%' IDENTIFIED BY '<强密码>';
+GRANT ALL ON mini_spread.* TO 'mini_spread'@'%';
+FLUSH PRIVILEGES;
+SQL
+
+# 导入表结构
+mysql -umini_spread -p mini_spread < backend/data/schema.sql
+```
+
+#### 3. 安装和配置 Redis
+
+```bash
+# CentOS（EPEL 源）
+yum install -y epel-release && yum install -y redis
+
+# 配置密码
+sed -i 's/^# requirepass .*/requirepass <强密码>/' /etc/redis.conf
+sed -i 's/^bind 127.0.0.1/bind 0.0.0.0/' /etc/redis.conf
+
+systemctl enable --now redis
+```
+
+#### 4. 部署 SSL 证书
+
+```bash
+mkdir -p config/ssl
+# 将证书文件放到 config/ssl/ 目录
+#   api.example.com.pem  — 证书文件
+#   api.example.com.key  — 私钥文件
+```
+
+#### 5. 配置 .env（生产）
+
+```bash
+cp .env.example .env
+# 编辑 .env:
+#   SPRING_PROFILES_ACTIVE=prod
+#   MYSQL_HOST=127.0.0.1            # CVM 内网 IP（同机用 127）
+#   REDIS_HOST=127.0.0.1
+#   COS_SECRET_ID/KEY=实际密钥
+#   COS_CDN_DOMAIN=https://cdn.example.com
+#   ADMIN_USERNAME/PASSWORD=管理账号
+#   JWT_SECRET=随机生成
+```
+
+#### 6. 修改 Nginx 配置中的域名
+
+```bash
+# 编辑 config/nginx.conf，将 api.example.com 替换为实际域名
+sed -i 's/api.example.com/你的域名/g' config/nginx.conf
+sed -i 's/cdn.example.com/你的CDN域名/g' .env
+```
+
+#### 7. 构建服务（在 CVM 上或本地构建后上传）
+
+```bash
+# 方式 A：CVM 上构建（首次慢）
+for svc in user-service video-admin-service video-recommend-service log-service; do
+  cd backend/$svc && mvn clean package -DskipTests && cd ../..
+done
+
+# 方式 B：本地构建后 scp jar 到 CVM
+
+# 构建管理后台
+cd frontends/video-admin-web && npm install && npm run build && cd ../..
+```
+
+#### 8. 启动服务
+
+```bash
+# 构建并启动所有容器
+docker compose build
+docker compose up -d
+
+# 查看日志
+docker compose logs -f
+
+# 检查状态
+docker compose ps
+```
+
+#### 9. 验证生产部署
+
+```bash
+# 健康检查
+curl https://api.example.com/api/user/login
+curl https://api.example.com/api/video/recommend?userId=1
+curl https://api.example.com/api/admin/video/list?page=1
+
+# 管理后台访问
+# https://api.example.com/admin/
+```
+
+---
+
+### 服务端口一览
+
+| 环境 | 入口 | 用户服务 | 管理服务 | 推荐服务 | 日志服务 | 定时任务 |
+|------|------|----------|----------|----------|----------|----------|
+| 本地开发 | 各端口直连 | :8081 | :8082 | :8083 | :8084 | :8085（内部） |
+| CVM 生产 | Nginx :443 | 内网 :8081 | 内网 :8082 | 内网 :8083 | 内网 :8084 | 内网 :8085 |
+
+### COS Bucket 准备
+
+无论本地还是 CVM，都需要在腾讯云控制台创建 COS Bucket：
+
+1. 创建 Bucket，**公共读**权限（视频/封面需公开访问）
+2. 绑定 CDN 加速域名（可选，推荐）
+3. 获取 SecretId/SecretKey（[CAM 访问管理](https://console.cloud.tencent.com/cam/capi)）
+4. 填入 `.env` 的 `COS_SECRET_ID` / `COS_SECRET_KEY`
+
+> **CDN 加速**：如果绑定了 CDN 域名，`.env` 中 `COS_CDN_DOMAIN` 应填 CDN 域名而非 COS 默认域名，否则小程序和管理后台拿到的视频 URL 走 COS 直连（无 CDN 加速）。
+
+---
+
+## 实现顺序
 
 ---
 
@@ -821,10 +1246,13 @@ function report(userId, videoId, action) {
 | 计数最终一致 | 由推荐服务定时任务聚合 t_video_action_log，有 5 分钟延迟 |
 | Redis 降级 | 推荐服务 Redis 异常时自动降级 MySQL |
 | 日志异步 | `@EnableAsync` + `@Async`，不阻塞前端响应 |
-| 静态文件 | 视频/封面由管理服务 8082 提供 |
-| 端口 | 8081/8082/8083/8084 |
-| 管理端认证 | 单账号（yml 配置），JWT 24h 过期，localStorage 存储 |
-| 认证范围 | 仅 `/api/admin/**` 需 JWT；`/uploads/**`、小程序接口不受影响 |
+| 文件存储 | 腾讯云 COS，CDN 加速，预签名 URL 前端直传 |
+| 文件上传 | 视频数据不经过 CVM（预签名 URL 直传 COS），零带宽消耗 |
+| 端口 | Nginx 80/443 对外；应用 8081-8084 仅内网 |
+| 管理端认证 | 单账号（.env 配置），JWT 24h 过期，localStorage 存储 |
+| 认证范围 | 仅 `/api/admin/**` 需 JWT；小程序接口不受影响 |
 | 文件大小 | 视频 ≤ 100MB，封面 ≤ 5MB |
 | 分页限制 | 默认每页 10 条 |
-| 已有接口兼容 | 微信小程序调用的接口不变，仅新增/增强管理端接口 |
+| 配置管理 | .env → Docker Compose env → Spring ${}；敏感信息不入 git |
+| MySQL/Redis | CVM 裸装（不在 Docker），后续可平滑迁移 TencentDB |
+| SecretKey 安全 | 永不出 CVM，仅在签名那一刻使用，签名 URL 10 分钟过期 |

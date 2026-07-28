@@ -1,77 +1,145 @@
 services:
   # ============================================================
-  # 用户服务 :8081 — 登录/注册
+  # Nginx 反向代理 + HTTPS 终止
+  # ============================================================
+  nginx:
+    image: nginx:alpine
+    container_name: mini-spread-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./config/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./config/ssl:/etc/nginx/ssl:ro
+      - ./frontends/video-admin-web/dist:/usr/share/nginx/html/admin:ro
+    depends_on:
+      - user-service
+      - video-admin-service
+      - video-recommend-service
+      - log-service
+    networks:
+      - mini-spread-net
+    restart: always
+
+  # ============================================================
+  # 用户服务 :8081
   # ============================================================
   user-service:
     build:
       context: ./backend/user-service
       dockerfile: Dockerfile
     container_name: mini-spread-user
-    ports:
-      - "8081:8081"
+    expose:
+      - "8081"
     environment:
-      SPRING_DATASOURCE_URL: jdbc:mysql://host.docker.internal:3306/mini_spread?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
-      DB_USERNAME: root
-      DB_PASSWORD: root
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      MYSQL_HOST: ${MYSQL_HOST}
+      MYSQL_PORT: ${MYSQL_PORT}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USERNAME: ${MYSQL_USERNAME}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
     networks:
       - mini-spread-net
+    restart: always
 
   # ============================================================
-  # 视频管理服务 :8082 — 上传/修改/下架/批量上传/静态文件
+  # 视频管理服务 :8082
   # ============================================================
   video-admin-service:
     build:
       context: ./backend/video-admin-service
       dockerfile: Dockerfile
     container_name: mini-spread-admin
-    ports:
-      - "8082:8082"
+    expose:
+      - "8082"
     environment:
-      SPRING_DATASOURCE_URL: jdbc:mysql://host.docker.internal:3306/mini_spread?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
-      DB_USERNAME: root
-      DB_PASSWORD: root
-    volumes:
-      # bind mount：宿主机 uploads 目录直接映射到容器
-      - ./backend/video-admin-service/uploads:/app/uploads
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      MYSQL_HOST: ${MYSQL_HOST}
+      MYSQL_PORT: ${MYSQL_PORT}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USERNAME: ${MYSQL_USERNAME}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      COS_SECRET_ID: ${COS_SECRET_ID}
+      COS_SECRET_KEY: ${COS_SECRET_KEY}
+      COS_REGION: ${COS_REGION}
+      COS_BUCKET: ${COS_BUCKET}
+      COS_CDN_DOMAIN: ${COS_CDN_DOMAIN}
+      ADMIN_USERNAME: ${ADMIN_USERNAME}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
     networks:
       - mini-spread-net
+    restart: always
 
   # ============================================================
-  # 视频推荐服务 :8083 — 推荐列表/热门视频/定时聚合/Redis缓存
+  # 视频推荐服务 :8083
   # ============================================================
   video-recommend-service:
     build:
       context: ./backend/video-recommend-service
       dockerfile: Dockerfile
     container_name: mini-spread-recommend
-    ports:
-      - "8083:8083"
+    expose:
+      - "8083"
     environment:
-      SPRING_DATASOURCE_URL: jdbc:mysql://host.docker.internal:3306/mini_spread?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
-      DB_USERNAME: root
-      DB_PASSWORD: root
-      SPRING_DATA_REDIS_HOST: host.docker.internal
-      SPRING_DATA_REDIS_PORT: "6379"
-      ADMIN_BASE_URL: http://192.168.1.8:8082
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      MYSQL_HOST: ${MYSQL_HOST}
+      MYSQL_PORT: ${MYSQL_PORT}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USERNAME: ${MYSQL_USERNAME}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      COS_CDN_DOMAIN: ${COS_CDN_DOMAIN}
     networks:
       - mini-spread-net
+    restart: always
 
   # ============================================================
-  # 日志服务 :8084 — 行为日志接收/异步写入
+  # 日志服务 :8084
   # ============================================================
   log-service:
     build:
       context: ./backend/log-service
       dockerfile: Dockerfile
     container_name: mini-spread-log
-    ports:
-      - "8084:8084"
+    expose:
+      - "8084"
     environment:
-      SPRING_DATASOURCE_URL: jdbc:mysql://host.docker.internal:3306/mini_spread?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
-      DB_USERNAME: root
-      DB_PASSWORD: root
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      MYSQL_HOST: ${MYSQL_HOST}
+      MYSQL_PORT: ${MYSQL_PORT}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USERNAME: ${MYSQL_USERNAME}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
     networks:
       - mini-spread-net
+    restart: always
+
+  # ============================================================
+  # 定时任务服务 :8085 — 聚合计数 + 刷新 Redis 热门缓存
+  # ============================================================
+  job-service:
+    build:
+      context: ./backend/job-service
+      dockerfile: Dockerfile
+    container_name: mini-spread-job
+    expose:
+      - "8085"
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      MYSQL_HOST: ${MYSQL_HOST}
+      MYSQL_PORT: ${MYSQL_PORT}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USERNAME: ${MYSQL_USERNAME}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    networks:
+      - mini-spread-net
+    restart: always
 
 # ============================================================
 # 网络

@@ -1,6 +1,6 @@
 /**
  * 日志上报模块
- * 所有用户行为统一通过此模块上报到日志服务 (:8084)
+ * 所有用户行为统一通过此模块上报到日志服务
  *
  * action 枚举:
  *   login    — 用户登录
@@ -16,7 +16,6 @@ const api = require('./api')
 
 /**
  * 上报用户行为日志
- *
  * @param {number} userId  用户ID
  * @param {number} videoId 视频ID（login/refresh 时传 null 或 0）
  * @param {string} action  行为类型
@@ -27,7 +26,7 @@ function report(userId, videoId, action) {
     return
   }
 
-  api.callLog('POST', '/api/log/action', {
+  api.call('POST', '/api/log/action', {
     userId: userId,
     videoId: videoId || 0,
     action: action

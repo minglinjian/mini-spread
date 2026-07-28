@@ -1,6 +1,7 @@
 package com.minispread.admin.service;
 
 import com.minispread.admin.dto.BatchUploadResult;
+import com.minispread.admin.dto.PrepareUploadResponse;
 import com.minispread.admin.entity.Video;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -12,9 +13,27 @@ import java.util.Map;
 public interface VideoAdminService {
 
     /**
-     * 上传视频
+     * 上传视频（服务端中转，已废弃 — 推荐用 prepareUpload + saveVideo 直传方案）
      */
     Video upload(String title, MultipartFile videoFile, MultipartFile coverFile);
+
+    /**
+     * 准备上传 — 生成 COS key 和预签名 URL
+     * @param title    视频标题
+     * @param videoExt 视频扩展名
+     * @param coverExt 封面扩展名
+     * @return COS key + 预签名上传 URL
+     */
+    PrepareUploadResponse prepareUpload(String title, String videoExt, String coverExt);
+
+    /**
+     * 保存视频记录 — 前端直传 COS 成功后调用
+     * @param title    视频标题
+     * @param videoKey 视频 COS key
+     * @param coverKey 封面 COS key
+     * @return 保存的视频实体
+     */
+    Video saveVideo(String title, String videoKey, String coverKey);
 
     /**
      * 修改视频（标题和/或封面，至少一个不为空）

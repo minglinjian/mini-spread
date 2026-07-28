@@ -1,5 +1,4 @@
 com/minispread/recommend/service/impl/RecommendServiceImpl.class
-com/minispread/recommend/schedule/CountAggregateJob.class
 com/minispread/recommend/RecommendServiceApplication.class
 com/minispread/recommend/controller/RecommendController.class
 com/minispread/recommend/service/RecommendService.class

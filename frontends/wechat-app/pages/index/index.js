@@ -72,14 +72,14 @@ Page({
 
   /**
    * 加载视频列表
-   * GET /api/video/recommend (:8083)
+   * GET /api/video/recommend
    */
   loadVideos() {
     const { userId, page, size } = this.data
 
     if (!userId) return
 
-    api.callRecommend('GET',
+    api.call('GET',
       '/api/video/recommend?userId=' + userId + '&page=' + page + '&size=' + size
     ).then(data => {
       const newVideos = data.list || []
@@ -157,7 +157,7 @@ Page({
     })
 
     // 加载完成后停止刷新动画
-    api.callRecommend('GET',
+    api.call('GET',
       '/api/video/recommend?userId=' + this.data.userId + '&page=1&size=' + this.data.size
     ).then(data => {
       this.setData({
