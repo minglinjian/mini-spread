@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
-import { Form, Input, Button, Card, Typography, message } from 'antd';
+import { Form, Input, Button, Card, Typography, message, App } from 'antd';
 import { UserOutlined, LockOutlined } from '@ant-design/icons';
 import { useAuth } from '../../context/AuthContext';
 
@@ -23,7 +23,7 @@ export default function LoginPage() {
       message.success('登录成功');
       navigate('/videos', { replace: true });
     } catch {
-      // 错误已在 client.ts 拦截器中处理
+      // 错误已在 client.ts 拦截器中统一处理
     } finally {
       setLoading(false);
     }

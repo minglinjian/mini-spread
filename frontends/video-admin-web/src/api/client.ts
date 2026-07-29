@@ -32,6 +32,7 @@ client.interceptors.response.use(
         if (window.location.pathname !== '/login') {
           window.location.href = '/login';
         }
+        message.error(data?.message || '用户名或密码错误');
       } else {
         const msg = data?.message || '请求失败';
         message.error(msg);

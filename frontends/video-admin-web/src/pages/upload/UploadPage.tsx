@@ -77,8 +77,11 @@ export default function UploadPage() {
 
       message.success('上传成功');
       navigate('/videos');
-    } catch {
-      // error handled in interceptor
+    } catch (err: any) {
+      // Axios 错误由拦截器统一提示，这里只处理 fetch 直传 COS 的错误
+      if (!err?.response && err?.message) {
+        message.error('COS 上传失败: ' + err.message);
+      }
     } finally {
       setLoading(false);
     }
