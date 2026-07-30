@@ -11,3 +11,7 @@ target/
 
 # Environment
 .env
+
+# Claude / Superpowers
+.claude/
+.superpowers/
