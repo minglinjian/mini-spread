@@ -12,6 +12,9 @@ target/
 # Environment
 .env
 
+# SSL certificates — never commit
+config/ssl/
+
 # Claude / Superpowers
 .claude/
 .superpowers/

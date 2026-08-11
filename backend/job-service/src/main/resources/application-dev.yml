@@ -1,1 +1,32 @@
-# 开发环境使用 application.yml 中的默认值，无需覆盖
+server:
+  port: 8085
+
+spring:
+  application:
+    name: job-service
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:mini_spread}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD:root}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 3000ms
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 8
+          min-idle: 0
+  main:
+    web-application-type: none
+
+job:
+  aggregate:
+    interval-ms: 300000
+
+logging:
+  level:
+    com.minispread: debug

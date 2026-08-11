@@ -7,7 +7,7 @@
 - **微信小程序端（wechat-app）**：用户以全屏滑动方式浏览视频流，支持播放、点赞、收藏、分享，所有行为上报日志。
 - **管理后台（video-admin-web）**：管理员在 PC Web 端管理视频，支持上传、编辑、发布/下架、分页列表、ID/标题搜索、状态过滤，JWT 认证登录。
 
-前后端分离，后端拆分为 4 个独立微服务，服务间无直接 REST 调用。
+前后端分离，后端拆分为 5 个独立微服务，服务间无直接 REST 调用。
 
 ---
 
@@ -17,18 +17,19 @@
 |------|------|------|
 | 前端（小程序） | 微信小程序原生 | 性能最优，API 最全 |
 | 前端（管理后台） | React 19 + TypeScript + Vite | Ant Design 6 组件库 |
-| 后端框架 | Spring Boot 3.x | 4 个独立应用 |
+| 后端框架 | Spring Boot 2.7.18 | 5 个独立应用 |
 | ORM | MyBatis-Plus | 简化单表 CRUD |
 | 数据库 | MySQL 8.x（共享） | 用户、视频、日志存储 |
-| 缓存 | Redis | 热门视频缓存（推荐服务定时任务写入） |
-| 定时任务 | Spring `@Scheduled` | 推荐服务定时聚合日志 → 更新计数 → 写 Redis |
-| 服务调用 | 无 | 4 个服务完全独立，不互调 |
-| 文件存储 | 腾讯云 COS + CDN | 视频/封面存放 COS，CDN 加速访问 |
+| 缓存 | Redis | 热门视频缓存（job-service 定时任务写入） |
+| 定时任务 | Spring `@Scheduled` | job-service 定时聚合日志 → 更新计数 → 写 Redis |
+| 服务调用 | 无 | 5 个服务完全独立，不互调 |
+| 文件存储 | 腾讯云 COS + CDN | COS 私有读写，CDN 回源鉴权后加速访问 |
 | 文件上传 | 预签名 URL 前端直传 | 视频数据不经过 CVM，零带宽消耗 |
 | 反向代理 | Nginx | 统一 443 入口，HTTPS 终止，路由分发 |
 | 认证（管理端）| JWT (jjwt 0.12) | 后台登录鉴权，拦截器校验 Bearer Token |
 | HTTP 客户端（管理端）| Axios | 拦截器统一注入 JWT |
-| 构建 | Maven / Vite | 后端 Maven，前端 Vite |
+| 构建 | Maven / Vite | 后端 Maven（阿里云镜像加速），前端 Vite |
+| 容器化 | Docker Compose | 5 服务 + Nginx 统一编排 |
 
 ---
 
@@ -42,7 +43,7 @@
                            │ HTTPS (备案域名)
                    ┌───────┴──────────┐
                    │  CDN             │── 封面/视频 ──▶ 腾讯 COS
-                   │  cdn.example.com │    (公共读)
+                   │  cdn.example.com │    (私有读写，CDN 回源鉴权)
                    └──────────────────┘
                            │
                    ┌───────┴──────────────────────────────────┐
@@ -74,13 +75,13 @@
          │(CVM裸装)│            │(CVM裸装)  │
          └────────┘            └──────────┘
 
-推荐服务内部:
+job-service 内部:
   @Scheduled 定时任务 ──► 聚合 t_video_action_log
                        ──► 更新 t_video 计数
                        ──► 写入 Redis video:popular
 ```
 
-> **部署方式**：5 个服务 + Nginx 通过 Docker Compose 运行在腾讯云 CVM，MySQL/Redis 裸装在 CVM（后续可平滑迁移 TencentDB）。封面/视频通过预签名 URL 前端直传 COS，CDN 加速访问。视频数据不经过 CVM，零带宽消耗。job-service 纯后台运行，无 HTTP 端点。
+> **部署方式**：5 个服务 + Nginx 通过 Docker Compose 运行在腾讯云 CVM，MySQL/Redis 裸装在 CVM（后续可平滑迁移 TencentDB）。COS Bucket 私有读写，上传通过预签名 URL 前端直传，下载/播放通过 CDN 回源鉴权访问。视频数据不经过 CVM，零带宽消耗。job-service 纯后台运行，无 HTTP 端点。
 
 ### 各服务职责
 
@@ -88,7 +89,7 @@
 |------|------|------|-----------|
 | **用户服务** | 8081 | 用户登录、注册、新用户判断 | `t_user` |
 | **视频管理服务** | 8082 | 上传、下架、发布、修改、分页列表搜索、JWT 登录认证 | `t_video` |
-| **视频推荐服务** | 8083 | 推荐列表、热门视频、历史过滤、Redis 缓存 | — |
+| **视频推荐服务** | 8083 | 推荐列表、热门视频、历史过滤、Redis 缓存读取 | — |
 | **日志服务** | 8084 | 行为日志接收、异步写入（纯上报，不计数不统计） | `t_login_log`, `t_refresh_log`, `t_video_action_log` |
 | **定时任务服务** | 8085 | 定时聚合 t_video_action_log → 更新计数 → 写 Redis 热门 ZSet | — |
 
@@ -99,11 +100,13 @@
 ```
 mini-spread/
 ├── config/
-│   ├── nginx.conf                  # Nginx HTTPS + 反向代理
-│   └── ssl/                        # SSL 证书
+│   ├── nginx.conf.template          # Nginx 配置模板（envsubst 变量替换）
+│   └── ssl/                         # SSL 证书（gitignore，不入库）
 │
 ├── backend/
-│   ├── user-service/               # 用户服务 (8081)
+│   ├── user-service/                # 用户服务 (8081)
+│   │   ├── Dockerfile
+│   │   ├── settings.xml             # Maven 阿里云镜像
 │   │   ├── pom.xml
 │   │   └── src/main/
 │   │       ├── java/com/minispread/user/
@@ -114,11 +117,12 @@ mini-spread/
 │   │       │   ├── entity/User.java
 │   │       │   └── dto/LoginRequest.java, LoginResponse.java
 │   │       └── resources/
-│   │           ├── application.yml           # 公共配置
-│   │           ├── application-dev.yml       # 本地开发
-│   │           └── application-prod.yml      # 生产环境
+│   │           ├── application-dev.yml       # 本地开发（含默认值，继承自原 application.yml）
+│   │           └── application-prod.yml      # 生产环境（完整配置，强制 env var）
 │   │
-│   ├── video-admin-service/        # 视频管理服务 (8082)
+│   ├── video-admin-service/         # 视频管理服务 (8082)
+│   │   ├── Dockerfile
+│   │   ├── settings.xml
 │   │   ├── pom.xml
 │   │   └── src/main/
 │   │       ├── java/com/minispread/admin/
@@ -141,11 +145,12 @@ mini-spread/
 │   │       │       ├── PrepareUploadResponse.java    # 直传：响应
 │   │       │       └── SaveVideoRequest.java         # 直传：保存
 │   │       └── resources/
-│   │           ├── application.yml
-│   │           ├── application-dev.yml
-│   │           └── application-prod.yml
+│   │           ├── application-dev.yml  # 本地开发（含默认值）
+│   │           └── application-prod.yml  # 生产环境（强制 env var）
 │   │
 │   ├── video-recommend-service/     # 视频推荐服务 (8083)
+│   │   ├── Dockerfile
+│   │   ├── settings.xml
 │   │   ├── pom.xml
 │   │   └── src/main/
 │   │       ├── java/com/minispread/recommend/
@@ -156,17 +161,22 @@ mini-spread/
 │   │       │   ├── entity/Video.java
 │   │       │   ├── cache/VideoCache.java
 │   │       │   ├── config/RedisConfig.java
-│   │       │   ├── schedule/CountAggregateJob.java
 │   │       │   └── dto/VideoVO.java
 │   │       └── resources/
-│   │           ├── application.yml
-│   │           ├── application-dev.yml
-│   │           └── application-prod.yml
+│   │           ├── application-dev.yml  # 本地开发（含默认值）
+│   │           └── application-prod.yml  # 生产环境（强制 env var）
 │   │
-│   ├── log-service/                # 日志服务 (8084)
-│   │   └── ...（同上结构，dev/prod profile）
+│   ├── log-service/                 # 日志服务 (8084)
+│   │   ├── Dockerfile
+│   │   ├── settings.xml
+│   │   ├── pom.xml
+│   │   └── src/main/
+│   │       ├── application-dev.yml
+│   │       └── application-prod.yml
 │   │
-│   ├── job-service/                # 定时任务服务 (8085)
+│   ├── job-service/                 # 定时任务服务 (8085)
+│   │   ├── Dockerfile
+│   │   ├── settings.xml             # Maven 阿里云镜像
 │   │   ├── pom.xml
 │   │   └── src/main/
 │   │       ├── java/com/minispread/job/
@@ -174,34 +184,33 @@ mini-spread/
 │   │       │   ├── config/RedisConfig.java
 │   │       │   └── schedule/CountAggregateJob.java
 │   │       └── resources/
-│   │           ├── application.yml
-│   │           ├── application-dev.yml
-│   │           └── application-prod.yml
+│   │           ├── application-dev.yml  # 本地开发（含默认值）
+│   │           └── application-prod.yml  # 生产环境（强制 env var）
 │   │
 │   └── data/
-│       └── schema.sql              # 共享建表 SQL
+│       └── schema.sql               # 共享建表 SQL
 │
 ├── frontends/
-│   ├── wechat-app/                 # 微信小程序
+│   ├── wechat-app/                  # 微信小程序
 │   │   ├── app.js / app.json / app.wxss
-│   │   ├── config.js               # baseUrl（统一 Nginx 入口）
-│   │   ├── pages/index/            # 视频流首页
+│   │   ├── config.js                # baseUrl（统一 Nginx 入口）
+│   │   ├── pages/index/             # 视频流首页
 │   │   ├── components/
 │   │   │   ├── video-card/
 │   │   │   └── action-bar/
 │   │   └── utils/
-│   │       ├── api.js              # 统一 call(method, path, data)
-│   │       └── reporter.js         # 日志上报封装
+│   │       ├── api.js               # 统一 call(method, path, data)
+│   │       └── reporter.js          # 日志上报封装
 │   │
-│   └── video-admin-web/           # PC 管理后台
+│   └── video-admin-web/             # PC 管理后台
 │       ├── package.json
-│       ├── vite.config.ts          # 代理 /api → :8082
+│       ├── vite.config.ts           # 代理 /api → :8082
 │       ├── src/
 │       │   ├── main.tsx
 │       │   ├── App.tsx
 │       │   ├── api/
-│       │   │   ├── client.ts       # Axios + JWT 拦截器
-│       │   │   └── video.ts        # 视频管理 API（含直传）
+│       │   │   ├── client.ts        # Axios + JWT 拦截器
+│       │   │   └── video.ts         # 视频管理 API（含直传）
 │       │   ├── context/AuthContext.tsx
 │       │   ├── components/
 │       │   │   ├── AppLayout.tsx
@@ -215,15 +224,60 @@ mini-spread/
 │       │   │       ├── UploadPage.tsx         # 直传 COS
 │       │   │       └── BatchUploadPage.tsx
 │       │   └── types/video.ts
+│       └── dist/                    # 构建产物（gitignore）
 │
 ├── docs/
-│   ├── design.md                   # 本文档（项目总设计）
-│   └── superpowers/specs/
-│       └── 2026-07-28-tencent-cloud-cvm-cos-redesign.md  # 云迁移详细设计
+│   ├── design.md                    # 本文档（项目总设计）
+│   └── superpowers/specs/           # 需求规格（开发过程记录）
 │
-├── .env.example                    # 环境变量模板
-└── docker-compose.yml              # 生产编排（Nginx + 5 服务）
+├── .env                             # 环境变量（gitignore，不入库）
+├── .env.example                     # 环境变量模板（入库）
+├── .gitignore
+└── docker-compose.yml               # 生产编排（Nginx + 5 服务）
 ```
+
+---
+
+## Nginx 配置管理
+
+### 模板化方案
+
+Nginx 配置使用 `nginx.conf` + nginx:alpine 内置的 `envsubst`，域名和 SSL 证书路径通过 `.env` → Docker Compose → 容器环境变量注入。
+
+**`config/nginx.conf` 中的变量占位符：**
+
+```nginx
+server_name ${NGINX_SERVER_NAME};
+ssl_certificate     ${NGINX_SSL_CERT};
+ssl_certificate_key ${NGINX_SSL_CERT_KEY};
+```
+
+**启动时自动替换流程：**
+1. `docker-compose.yml` 将 `config/nginx.conf` 挂载到 `/etc/nginx/templates/default.conf.template`
+2. nginx:alpine 入口脚本的 `20-envsubst-on-templates.sh` 自动扫描 `*.template` 文件
+3. 执行 `envsubst` 将 `${VAR}` 替换为容器环境变量的实际值
+4. 输出到 `/etc/nginx/conf.d/default.conf`，nginx 据此启动
+
+### .env 中的 Nginx 配置
+
+```bash
+NGINX_SERVER_NAME=api.example.com
+NGINX_SSL_CERT=/etc/nginx/ssl/api.example.com.pem
+NGINX_SSL_CERT_KEY=/etc/nginx/ssl/api.example.com.key
+```
+
+### SSL 证书管理
+
+**本地开发：** 生成自签名证书（切勿入库，`config/ssl/` 已加入 `.gitignore`）：
+```bash
+mkdir -p config/ssl
+openssl req -x509 -newkey rsa:2048 \
+  -keyout config/ssl/api.example.com.key \
+  -out config/ssl/api.example.com.pem \
+  -days 3650 -nodes -subj "/CN=api.example.com"
+```
+
+**生产部署：** 推荐在 CDN 层面做 HTTPS 终止（腾讯云 CDN 免费证书），源站 Nginx 仅监听 80 端口。如仍需 Nginx 直接处理 HTTPS，替换真实证书到 `config/ssl/` 目录。
 
 ---
 
@@ -245,13 +299,13 @@ mini-spread/
 |------|------|------|
 | id | BIGINT PK | 自增主键 |
 | title | VARCHAR(128) | 标题 |
-| cover_path | VARCHAR(512) | 封面图本地路径 |
-| file_path | VARCHAR(512) | 视频文件本地路径 |
+| cover_path | VARCHAR(512) | 封面图 COS Key |
+| file_path | VARCHAR(512) | 视频文件 COS Key |
 | duration | INT DEFAULT 0 | 时长（秒） |
-| like_count | INT DEFAULT 0 | 点赞数（定时任务聚合） |
-| share_count | INT DEFAULT 0 | 分享数（定时任务聚合） |
-| fav_count | INT DEFAULT 0 | 收藏数（定时任务聚合） |
-| play_count | INT DEFAULT 0 | 播放数（定时任务聚合） |
+| like_count | INT DEFAULT 0 | 点赞数（job-service 定时聚合） |
+| share_count | INT DEFAULT 0 | 分享数（job-service 定时聚合） |
+| fav_count | INT DEFAULT 0 | 收藏数（job-service 定时聚合） |
+| play_count | INT DEFAULT 0 | 播放数（job-service 定时聚合） |
 | status | TINYINT DEFAULT 1 | 1-已发布 0-已下架 |
 | created_at | DATETIME | 创建时间 |
 | updated_at | DATETIME | 最后更新时间 |
@@ -297,7 +351,7 @@ mini-spread/
 | action | VARCHAR(32) | exposure / play / like / share / fav / click |
 | created_at | DATETIME | 上报时间 |
 
-索引：`idx_video_action_time (video_id, action, created_at)` — 供定时聚合任务使用
+索引：`idx_video_action_time (video_id, action, created_at)` — 供 job-service 定时聚合使用
 
 ---
 
@@ -340,7 +394,7 @@ Content-Type: application/json
 失败响应:
 { "code": 401, "message": "用户名或密码错误" }
 ```
-- 用户名/密码从 `application.yml` 读取，单账号配置
+- 用户名/密码从 `.env` 读取，单账号配置
 - 登录成功生成 JWT token，有效期 24h
 - 后续所有 `/api/admin/**` 请求（除 `/api/admin/login`）需携带 `Authorization: Bearer <token>`
 
@@ -420,7 +474,7 @@ id 和 title 可单独或组合使用。
   }
 }
 ```
-- `coverUrl` 和 `videoUrl` 由服务端拼接完整 URL
+- `coverUrl` 和 `videoUrl` 由服务端拼接完整 CDN URL
 - 返回 `records` 包含 Video 全部字段
 
 #### 5. 修改视频信息
@@ -448,9 +502,6 @@ POST /api/admin/video/{id}/publish
 POST /api/admin/video/{id}/offline
 ```
 逻辑：`UPDATE t_video SET status = 0 WHERE id = ?`，同时更新 `updated_at`。
-
-#### 8. 静态文件（历史保留）
-视频/封面已全部迁移到 COS + CDN，前端直接访问 CDN URL，不再需要本地静态文件服务。
 
 ### JWT 认证流程
 
@@ -499,7 +550,7 @@ GET /api/video/recommend?userId=1&page=1&size=10
 1. `SMEMBERS user:history:{userId}` 从 Redis 获取已下发视频 ID 集合
 2. `SELECT * FROM t_video WHERE id NOT IN (...) AND status = 1 ORDER BY play_count DESC LIMIT ?,?`
 3. `SADD user:history:{userId} {videoIds}` + `EXPIRE` 续期
-4. 路径转为完整 URL 返回
+4. 路径转为完整 CDN URL 返回
 
 #### 10. 热门视频
 ```
@@ -604,9 +655,9 @@ UserController
 
 ### 2. 视频管理服务 (8082)
 
-#### 文件存储：腾讯云 COS + CDN
+#### 文件存储：腾讯云 COS + CDN（私有 Bucket + CDN 回源鉴权）
 
-视频和封面存储到腾讯云 COS（对象存储），通过 CDN 加速访问。代码统一走 COS SDK，dev/prod 通过 Spring Profile 切换不同 COS Bucket 配置。
+视频和封面存储到腾讯云 COS（对象存储），Bucket 设为私有读写，通过 CDN 回源鉴权加速访问。代码统一走 COS SDK，dev/prod 通过 Spring Profile 切换不同 COS Bucket 配置。
 
 ```
 CosConfig (@ConfigurationProperties "mini-spread.cos")
@@ -648,19 +699,19 @@ AuthController
     → return { token }
 
 VideoAdminController
-  POST   /api/admin/video/prepare-upload   # 新：获取预签名 URL
+  POST   /api/admin/video/prepare-upload   # 获取预签名 URL
     → 接收 {title, videoExt, coverExt}
     → CosStorageService.generateKey() + generatePresignedUrl()
     → 返回 {videoKey, coverKey, videoUploadUrl, coverUploadUrl}
 
-  POST   /api/admin/video/save             # 新：直传完成后保存记录
+  POST   /api/admin/video/save             # 直传完成后保存记录
     → 接收 {title, videoKey, coverKey}
     → videoMapper.insert(Video) [status=1]
     → return { id }
 
   POST   /api/admin/video/upload           # 保留：服务端中转上传（兼容）
 
-  GET    /api/admin/video/list             # 分页列表 + 搜索（不变）
+  GET    /api/admin/video/list             # 分页列表 + 搜索
     → videoMapper.selectPageWithSearch()
     → 拼接 CDN URL: cdnDomain + "/" + coverPath
 
@@ -741,17 +792,21 @@ COS_REGION=ap-guangzhou
 COS_BUCKET=mini-spread-prod-1250000000
 COS_CDN_DOMAIN=https://cdn.example.com
 
+# Nginx
+NGINX_SERVER_NAME=api.example.com
+NGINX_SSL_CERT=/etc/nginx/ssl/api.example.com.pem
+NGINX_SSL_CERT_KEY=/etc/nginx/ssl/api.example.com.key
+
 # 管理后台认证
 ADMIN_USERNAME=admin
 ADMIN_PASSWORD=<密码>
 JWT_SECRET=<JWT密钥>
 ```
 
-**服务配置分层（以 video-admin-service 为例）：**
+**服务配置分层（每个服务 2 个配置文件，以 video-admin-service 为例）：**
 
-- `application.yml` — 公共配置，所有 `${VAR:默认值}` 有本地默认值
-- `application-dev.yml` — 覆盖 COS 为开发 Bucket + 本地 localhost 默认值
-- `application-prod.yml` — 无默认值，强制从环境变量读取
+- `application-dev.yml` — 本地开发（含所有默认值，可直接本地启动）
+- `application-prod.yml` — 生产环境（无默认值，强制从环境变量读取）
 
 ### 3. 视频推荐服务 (8083)
 
@@ -899,7 +954,7 @@ module.exports = {
 ### utils/api.js
 
 ```js
-// 统一 call(method, path, data) — web-vitals 请求走 Nginx
+// 统一 call(method, path, data)
 const config = require('../config')
 
 function call(method, path, data) {
@@ -994,18 +1049,18 @@ function report(userId, videoId, action) {
 ## 服务间关系总结
 
 ```
-┌──────────┐     ┌──────────┐     ┌──────────┐     ┌──────────┐
-│ 用户服务  │     │ 管理服务  │     │ 推荐服务  │     │ 日志服务  │
-│  :8081   │     │  :8082   │     │  :8083   │     │  :8084   │
-└──────────┘     └──────────┘     └──────────┘     └──────────┘
-     │                │                │                │
-     └────────────────┴────────────────┴────────────────┘
-                              │
-                       共享 MySQL
-                       (各管各表)
+┌──────────┐     ┌──────────┐     ┌──────────┐     ┌──────────┐     ┌──────────┐
+│ 用户服务  │     │ 管理服务  │     │ 推荐服务  │     │ 日志服务  │     │ 任务服务  │
+│  :8081   │     │  :8082   │     │  :8083   │     │  :8084   │     │  :8085   │
+└──────────┘     └──────────┘     └──────────┘     └──────────┘     └──────────┘
+     │                │                │                │                │
+     └────────────────┴────────────────┴────────────────┴────────────────┘
+                                      │
+                               共享 MySQL
+                               (各管各表)
 
 无跨服务 REST 调用。
-唯一定时任务：推荐服务 @Scheduled 聚合日志 → 更新计数 → 写 Redis。
+唯一定时任务：job-service @Scheduled 聚合日志 → 更新计数 → 写 Redis。
 ```
 
 ---
@@ -1016,15 +1071,15 @@ function report(userId, videoId, action) {
 
 | 组件 | 本地开发 | 腾讯云 CVM 生产 |
 |------|----------|-----------------|
-| JDK | 8+ | 8+（`yum install java-1.8.0-openjdk-devel`） |
+| JDK | 8 | 8（`yum install java-1.8.0-openjdk-devel`） |
 | Maven | 3.6+ | 3.6+ |
 | Node.js | 18+ | 18+（管理后台构建用） |
 | Docker | 20+ | 20+（`yum install docker`） |
 | Docker Compose | v2 | v2 |
-| MySQL | 8.x（本地 Docker 或裸装） | 8.x（CVM 裸装 `yum install mysql-server`） |
-| Redis | 7.x（本地 Docker 或裸装） | 7.x（CVM 裸装 `yum install redis`） |
+| MySQL | 8.x（Docker 或裸装） | 8.x（CVM 裸装） |
+| Redis | 7.x（Docker 或裸装） | 7.x（CVM 裸装） |
 | 域名 | — | 已备案域名，DNS 指向 CVM 公网 IP |
-| SSL 证书 | — | 腾讯云免费证书或 Let's Encrypt |
+| SSL 证书 | 自签名（本地） | 腾讯云 CDN 免费证书 或 Let's Encrypt |
 
 ### 本地开发部署
 
@@ -1054,20 +1109,27 @@ cp .env.example .env
 # SPRING_PROFILES_ACTIVE=dev 使用开发 Bucket
 ```
 
-#### 4. 构建并启动后端
+#### 4. 生成 SSL 证书（本地开发）
 
 ```bash
-# 编译所有服务
-cd backend/user-service && mvn clean package -DskipTests && cd ../..
-cd backend/video-admin-service && mvn clean package -DskipTests && cd ../..
-cd backend/video-recommend-service && mvn clean package -DskipTests && cd ../..
-cd backend/log-service && mvn clean package -DskipTests && cd ../..
-
-# 启动所有服务（dev profile，端口直接暴露）
-docker compose up -d
+mkdir -p config/ssl
+openssl req -x509 -newkey rsa:2048 \
+  -keyout config/ssl/api.example.com.key \
+  -out config/ssl/api.example.com.pem \
+  -days 3650 -nodes -subj "/CN=api.example.com"
 ```
 
-#### 5. 启动前端
+#### 5. 构建并启动后端
+
+```bash
+# Docker Compose 一键构建并启动所有服务
+docker compose up -d --build
+```
+
+> 首次构建较慢（~10-30 分钟），因为 Maven 需下载 Spring Boot 全部依赖。
+> 每个服务的 `settings.xml` 配置了阿里云 Maven 镜像加速下载。
+
+#### 6. 启动前端
 
 ```bash
 # 管理后台
@@ -1078,16 +1140,19 @@ cd frontends/video-admin-web && npm install && npm run dev
 # 用微信开发者工具打开 frontends/wechat-app 目录
 ```
 
-#### 6. 验证
+#### 7. 验证
 
 ```bash
-# 检查 4 个服务健康状态
+# 检查 5 个服务健康状态
 curl http://localhost:8081/actuator/health  # 用户服务
 curl http://localhost:8083/api/video/recommend?userId=1&page=1  # 推荐服务
 curl http://localhost:8082/api/admin/video/list?page=1  # 管理服务
 curl -X POST http://localhost:8084/api/log/action \
   -H 'Content-Type: application/json' \
   -d '{"userId":1,"videoId":1,"action":"play"}'  # 日志服务
+
+# Nginx 验证（需先配置 hosts: 127.0.0.1 api.example.com）
+curl -k https://api.example.com/api/video/recommend?userId=1
 ```
 
 ---
@@ -1101,14 +1166,13 @@ curl -X POST http://localhost:8084/api/log/action \
 # 安全组：开放 80、443（Nginx）；3306、6379 仅内网
 
 # 安装基础依赖
-yum install -y java-1.8.0-openjdk-devel git nginx docker
+yum install -y java-1.8.0-openjdk-devel git docker
 systemctl enable --now docker
 ```
 
 #### 2. 安装和配置 MySQL
 
 ```bash
-# CentOS
 yum install -y mysql-server
 systemctl enable --now mysqld
 
@@ -1130,7 +1194,6 @@ mysql -umini_spread -p mini_spread < backend/data/schema.sql
 #### 3. 安装和配置 Redis
 
 ```bash
-# CentOS（EPEL 源）
 yum install -y epel-release && yum install -y redis
 
 # 配置密码
@@ -1140,52 +1203,46 @@ sed -i 's/^bind 127.0.0.1/bind 0.0.0.0/' /etc/redis.conf
 systemctl enable --now redis
 ```
 
-#### 4. 部署 SSL 证书
-
-```bash
-mkdir -p config/ssl
-# 将证书文件放到 config/ssl/ 目录
-#   api.example.com.pem  — 证书文件
-#   api.example.com.key  — 私钥文件
-```
-
-#### 5. 配置 .env（生产）
+#### 4. 配置 .env（生产）
 
 ```bash
 cp .env.example .env
 # 编辑 .env:
 #   SPRING_PROFILES_ACTIVE=prod
 #   MYSQL_HOST=127.0.0.1            # CVM 内网 IP（同机用 127）
+#   MYSQL_PASSWORD=<密码>
 #   REDIS_HOST=127.0.0.1
+#   REDIS_PASSWORD=<密码>
 #   COS_SECRET_ID/KEY=实际密钥
 #   COS_CDN_DOMAIN=https://cdn.example.com
+#   NGINX_SERVER_NAME=api.example.com     # 修改为实际域名
+#   NGINX_SSL_CERT=/etc/nginx/ssl/api.example.com.pem
+#   NGINX_SSL_CERT_KEY=/etc/nginx/ssl/api.example.com.key
 #   ADMIN_USERNAME/PASSWORD=管理账号
 #   JWT_SECRET=随机生成
 ```
 
-#### 6. 修改 Nginx 配置中的域名
+> 域名和 SSL 证书路径直接改 `.env` 即可，无需再修改 Nginx 配置文件。
+
+#### 5. 部署 SSL 证书（如需 Nginx 直接处理 HTTPS）
 
 ```bash
-# 编辑 config/nginx.conf，将 api.example.com 替换为实际域名
-sed -i 's/api.example.com/你的域名/g' config/nginx.conf
-sed -i 's/cdn.example.com/你的CDN域名/g' .env
+mkdir -p config/ssl
+# 将真实证书文件放入 config/ssl/ 目录
+#   证书文件  → config/ssl/你的域名.pem
+#   私钥文件  → config/ssl/你的域名.key
+# 确保 .env 中的 NGINX_SSL_CERT / NGINX_SSL_CERT_KEY 路径匹配
 ```
 
-#### 7. 构建服务（在 CVM 上或本地构建后上传）
+> **推荐方案**：在腾讯云 CDN 控制台申请免费 SSL 证书，CDN 节点做 HTTPS 终止，源站 Nginx 只监听 80 端口。此时可修改 `nginx.conf.template` 去除 HTTPS server block。
+
+#### 6. 构建管理后台
 
 ```bash
-# 方式 A：CVM 上构建（首次慢）
-for svc in user-service video-admin-service video-recommend-service log-service; do
-  cd backend/$svc && mvn clean package -DskipTests && cd ../..
-done
-
-# 方式 B：本地构建后 scp jar 到 CVM
-
-# 构建管理后台
 cd frontends/video-admin-web && npm install && npm run build && cd ../..
 ```
 
-#### 8. 启动服务
+#### 7. 启动服务
 
 ```bash
 # 构建并启动所有容器
@@ -1199,7 +1256,7 @@ docker compose logs -f
 docker compose ps
 ```
 
-#### 9. 验证生产部署
+#### 8. 验证生产部署
 
 ```bash
 # 健康检查
@@ -1222,18 +1279,17 @@ curl https://api.example.com/api/admin/video/list?page=1
 
 ### COS Bucket 准备
 
-无论本地还是 CVM，都需要在腾讯云控制台创建 COS Bucket：
+无论本地还是 CVM，都需要在腾讯云控制台配置：
 
-1. 创建 Bucket，**公共读**权限（视频/封面需公开访问）
-2. 绑定 CDN 加速域名（可选，推荐）
+1. 创建 COS Bucket，**私有读写**权限
+2. 配置 CDN 加速域名，开启**回源鉴权**（CDN 使用 COS 授权访问私有 Bucket）
 3. 获取 SecretId/SecretKey（[CAM 访问管理](https://console.cloud.tencent.com/cam/capi)）
-4. 填入 `.env` 的 `COS_SECRET_ID` / `COS_SECRET_KEY`
+4. 填入 `.env` 的 `COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_CDN_DOMAIN`
 
-> **CDN 加速**：如果绑定了 CDN 域名，`.env` 中 `COS_CDN_DOMAIN` 应填 CDN 域名而非 COS 默认域名，否则小程序和管理后台拿到的视频 URL 走 COS 直连（无 CDN 加速）。
-
----
-
-## 实现顺序
+> **私有 Bucket 访问链路**：
+> - **上传**：CVM 生成预签名 PUT URL → 前端直传 COS（SecretKey 不出 CVM）
+> - **下载/播放**：前端请求 CDN URL → CDN 回源鉴权从 COS 拉取 → 返回给客户端
+> - COS Bucket 不对外开放，所有读请求经 CDN 鉴权访问
 
 ---
 
@@ -1241,14 +1297,14 @@ curl https://api.example.com/api/admin/video/list?page=1
 
 | 项 | 说明 |
 |------|------|
-| 服务独立 | 4 个服务无互调，各自启动不依赖其他服务 |
-| 共享数据库 | 4 个服务连同一 MySQL，各管各表，推荐服务只读 t_video |
-| 计数最终一致 | 由推荐服务定时任务聚合 t_video_action_log，有 5 分钟延迟 |
+| 服务独立 | 5 个服务无互调，各自启动不依赖其他服务 |
+| 共享数据库 | 5 个服务连同一 MySQL，各管各表，推荐服务只读 t_video |
+| 计数最终一致 | 由 job-service 定时任务聚合 t_video_action_log，有 5 分钟延迟 |
 | Redis 降级 | 推荐服务 Redis 异常时自动降级 MySQL |
 | 日志异步 | `@EnableAsync` + `@Async`，不阻塞前端响应 |
-| 文件存储 | 腾讯云 COS，CDN 加速，预签名 URL 前端直传 |
+| COS 安全 | Bucket 私有读写，CDN 回源鉴权访问，预签名 URL 上传 |
 | 文件上传 | 视频数据不经过 CVM（预签名 URL 直传 COS），零带宽消耗 |
-| 端口 | Nginx 80/443 对外；应用 8081-8084 仅内网 |
+| 端口 | Nginx 80/443 对外；应用 8081-8085 仅内网 |
 | 管理端认证 | 单账号（.env 配置），JWT 24h 过期，localStorage 存储 |
 | 认证范围 | 仅 `/api/admin/**` 需 JWT；小程序接口不受影响 |
 | 文件大小 | 视频 ≤ 100MB，封面 ≤ 5MB |
@@ -1256,3 +1312,5 @@ curl https://api.example.com/api/admin/video/list?page=1
 | 配置管理 | .env → Docker Compose env → Spring ${}；敏感信息不入 git |
 | MySQL/Redis | CVM 裸装（不在 Docker），后续可平滑迁移 TencentDB |
 | SecretKey 安全 | 永不出 CVM，仅在签名那一刻使用，签名 URL 10 分钟过期 |
+| SSL 证书 | `config/ssl/` 已加入 .gitignore，永不入库 |
+| Nginx 配置 | 模板化（nginx.conf.template），域名/证书路径通过 .env 注入 |
