@@ -59,9 +59,20 @@ public class CosStorageService {
      * @param expiration 过期时间
      * @return 预签名 PUT URL
      */
-    public URL generatePresignedUrl(String key, Date expiration) {
+    public URL generatePresignedUploadUrl(String key, Date expiration) {
         return cosClient.generatePresignedUrl(
                 cosConfig.getBucket(), key, expiration, HttpMethodName.PUT);
+    }
+
+    /**
+     * 生成预签名下载 URL（私有 bucket 访问）
+     * @param key        COS 对象 key，如 "videos/uuid.mp4"
+     * @param expiration 过期时间
+     * @return 预签名 GET URL
+     */
+    public URL generatePresignedDownloadUrl(String key, Date expiration) {
+        return cosClient.generatePresignedUrl(
+                cosConfig.getBucket(), key, expiration, HttpMethodName.GET);
     }
 
     /**

@@ -124,6 +124,7 @@ export default function VideoListPage() {
             width={80}
             height={60}
             preview={false}
+            loading="lazy"
             style={{ objectFit: 'cover', borderRadius: 4 }}
             fallback="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
           />
@@ -268,6 +269,8 @@ export default function VideoListPage() {
           <video
             controls
             autoPlay
+            preload="metadata"
+            poster={playingVideo.coverUrl}
             style={{ width: '100%', maxHeight: 480, borderRadius: 4 }}
             src={playingVideo.videoUrl}
           >

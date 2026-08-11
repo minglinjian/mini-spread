@@ -79,8 +79,8 @@ public class VideoAdminServiceImpl implements VideoAdminService {
 
         // 生成预签名 PUT URL（10 分钟有效）
         Date expiration = new Date(System.currentTimeMillis() + 600_000);
-        URL videoUrl = cosStorageService.generatePresignedUrl(videoKey, expiration);
-        URL coverUrl = cosStorageService.generatePresignedUrl(coverKey, expiration);
+        URL videoUrl = cosStorageService.generatePresignedUploadUrl(videoKey, expiration);
+        URL coverUrl = cosStorageService.generatePresignedUploadUrl(coverKey, expiration);
 
         return new PrepareUploadResponse(
                 videoKey, coverKey,
@@ -184,7 +184,7 @@ public class VideoAdminServiceImpl implements VideoAdminService {
         List<Video> records = videoMapper.selectPageWithSearch(id, tl, status, offset, size);
         long total = videoMapper.countWithSearch(id, tl, status);
 
-        // 组装完整 URL
+        // 组装 CDN URL（CDN 回源鉴权访问私有 bucket）
         String cdn = cosConfig.getCdnDomain();
         for (Video v : records) {
             v.setCoverUrl(cdn + "/" + v.getCoverPath());
