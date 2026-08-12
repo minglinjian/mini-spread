@@ -232,37 +232,13 @@ public class VideoAdminServiceImpl implements VideoAdminService {
                 }
 
                 try {
-                    // 从本地路径读取文件上传到 COS
-                    java.io.File coverFile = new java.io.File(coverPath);
-                    java.io.File videoFile = new java.io.File(videoPath);
-
-                    if (!coverFile.exists()) {
-                        result.addFailure(lineNumber, title, "封面文件不存在: " + coverPath);
-                        continue;
-                    }
-                    if (!videoFile.exists()) {
-                        result.addFailure(lineNumber, title, "视频文件不存在: " + videoPath);
-                        continue;
-                    }
-
                     String coverExt = getExtension(coverPath);
                     String coverKey = "covers/" + UUID.randomUUID().toString() + coverExt;
                     String videoExt = getExtension(videoPath);
                     String videoKey = "videos/" + UUID.randomUUID().toString() + videoExt;
 
-                    ObjectMetadata coverMeta = new ObjectMetadata();
-                    coverMeta.setContentType("image/jpeg");
-                    coverMeta.setContentLength(coverFile.length());
-
-                    ObjectMetadata videoMeta = new ObjectMetadata();
-                    videoMeta.setContentType("video/mp4");
-                    videoMeta.setContentLength(videoFile.length());
-
-                    try (java.io.FileInputStream coverFis = new java.io.FileInputStream(coverFile);
-                         java.io.FileInputStream videoFis = new java.io.FileInputStream(videoFile)) {
-                        cosClient.putObject(cosConfig.getBucket(), coverKey, coverFis, coverMeta);
-                        cosClient.putObject(cosConfig.getBucket(), videoKey, videoFis, videoMeta);
-                    }
+                    uploadToCos(coverPath, coverKey, "image/jpeg");
+                    uploadToCos(videoPath, videoKey, "video/mp4");
 
                     Video video = new Video();
                     video.setTitle(title);
@@ -291,6 +267,38 @@ public class VideoAdminServiceImpl implements VideoAdminService {
     private String getExtension(String path) {
         int dot = path.lastIndexOf('.');
         return dot >= 0 ? path.substring(dot) : "";
+    }
+
+    /**
+     * 上传文件到 COS，支持 HTTP(S) URL 或本地文件路径
+     */
+    private void uploadToCos(String path, String cosKey, String contentType) throws IOException {
+        long contentLength;
+        java.io.InputStream stream;
+
+        if (path.startsWith("http://") || path.startsWith("https://")) {
+            java.net.URL url = new java.net.URL(path);
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(60000);
+            contentLength = conn.getContentLengthLong();
+            stream = conn.getInputStream();
+        } else {
+            java.io.File file = new java.io.File(path);
+            if (!file.exists()) {
+                throw new IOException("文件不存在: " + path);
+            }
+            contentLength = file.length();
+            stream = new java.io.FileInputStream(file);
+        }
+
+        try (java.io.InputStream s = stream) {
+            ObjectMetadata meta = new ObjectMetadata();
+            meta.setContentType(contentType);
+            meta.setContentLength(contentLength);
+            cosClient.putObject(cosConfig.getBucket(), cosKey, s, meta);
+            log.info("文件上传成功: {} -> {}", path, cosKey);
+        }
     }
 
     /**

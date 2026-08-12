@@ -81,7 +81,7 @@ job-service 内部:
                        ──► 写入 Redis video:popular
 ```
 
-> **部署方式**：5 个服务 + Nginx 通过 Docker Compose 运行在腾讯云 CVM，MySQL/Redis 裸装在 CVM（后续可平滑迁移 TencentDB）。COS Bucket 私有读写，上传通过预签名 URL 前端直传，下载/播放通过 CDN 回源鉴权访问。视频数据不经过 CVM，零带宽消耗。job-service 纯后台运行，无 HTTP 端点。
+> **部署方式**：5 个服务 + Nginx 通过 Docker Compose 运行在腾讯云 CVM，MySQL/Redis 裸装在 CVM（后续可平滑迁移 TencentDB）。COS Bucket 私有读写，上传通过预签名 URL 前端直传，下载/播放通过 CDN 回源鉴权访问。视频数据不经过 CVM，零带宽消耗。批量上传通过 Nginx 静态文件服务（`/data/` location + volume 挂载）暴露 CVM 宿主机关闭目录，容器内通过 `http://nginx/data/` 内网访问。job-service 纯后台运行，无 HTTP 端点。
 
 ### 各服务职责
 
@@ -278,6 +278,30 @@ openssl req -x509 -newkey rsa:2048 \
 ```
 
 **生产部署：** 推荐在 CDN 层面做 HTTPS 终止（腾讯云 CDN 免费证书），源站 Nginx 仅监听 80 端口。如仍需 Nginx 直接处理 HTTPS，替换真实证书到 `config/ssl/` 目录。
+
+### 批量上传文件服务
+
+nginx 提供 `/data/` location 暴露 CVM 宿主机关闭目录，供批量上传（batch-upload）从容器内通过 HTTP 读取文件后上传 COS：
+
+```nginx
+location /data/ {
+    alias /data/;
+}
+```
+
+`docker-compose.yml` 中通过 volume 将宿主机目录挂载到 nginx 容器：
+
+```yaml
+- ${UPLOAD_BASE_DIR:-/home/ubuntu/uploads}:/data:ro
+```
+
+CSV 中的文件路径使用容器内 URL，走 docker 内网，不消耗公网带宽：
+
+```
+标题,http://nginx/data/covers/001.jpg,http://nginx/data/videos/001.mp4
+```
+
+本地开发时无需 nginx，CSV 直接使用本机绝对路径即可。`batchUpload` 方法自动识别路径类型（`http://` 开头 → HTTP 下载，否则 → File API 本地读取）。
 
 ---
 
@@ -720,6 +744,12 @@ VideoAdminController
   POST   /api/admin/video/{id}/publish     # 发布
 
   POST   /api/admin/video/{id}/offline     # 下架
+
+  POST   /api/admin/video/batch-upload     # 批量上传（CSV）
+    → 接收 CSV 文件（标题,封面路径,视频路径）
+    → 封面/视频路径支持 HTTP URL 或本地绝对路径
+    → 逐行上传到 COS 并入库
+    → 返回 BatchUploadResult（success/failure 列表）
 ```
 
 **VideoMapper 核心查询：**

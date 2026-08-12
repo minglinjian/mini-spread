@@ -12,6 +12,7 @@ services:
       - ./config/nginx.conf:/etc/nginx/templates/default.conf.template:ro
       - ./config/ssl:/etc/nginx/ssl:ro
       - ./frontends/video-admin-web/dist:/usr/share/nginx/html/admin:ro
+      - ${UPLOAD_BASE_DIR:-/home/ubuntu/uploads}:/data:ro
     environment:
       NGINX_SERVER_NAME: ${NGINX_SERVER_NAME:-api.example.com}
       NGINX_SSL_CERT: ${NGINX_SSL_CERT:-/etc/nginx/ssl/api.example.com.pem}
