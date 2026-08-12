@@ -1071,13 +1071,11 @@ function report(userId, videoId, action) {
 
 | 组件 | 本地开发 | 腾讯云 CVM 生产 |
 |------|----------|-----------------|
-| JDK | 8 | 8（`yum install java-1.8.0-openjdk-devel`） |
-| Maven | 3.6+ | 3.6+ |
-| Node.js | 18+ | 18+（管理后台构建用） |
 | Docker | 20+ | 20+（`yum install docker`） |
 | Docker Compose | v2 | v2 |
-| MySQL | 8.x（Docker 或裸装） | 8.x（CVM 裸装） |
-| Redis | 7.x（Docker 或裸装） | 7.x（CVM 裸装） |
+| Node.js | 20+ | 20+（管理后台 `npm run build` 用，Vite 8 要求 ≥20.19） |
+| MySQL | 8.x（Docker 或裸装） | 8.x（CVM 裸装 / TencentDB） |
+| Redis | 7.x（Docker 或裸装） | 7.x（CVM 裸装 / TencentDB Redis） |
 | 域名 | — | 已备案域名，DNS 指向 CVM 公网 IP |
 | SSL 证书 | 自签名（本地） | 腾讯云 CDN 免费证书 或 Let's Encrypt |
 
@@ -1163,12 +1161,18 @@ curl -k https://api.example.com/api/video/recommend?userId=1
 
 ```bash
 # 系统：CentOS 7.9 / Ubuntu 22.04
-# 安全组：开放 80、443（Nginx）；3306、6379 仅内网
+# 安全组：开放 80、443（Nginx 容器）；3306、6379 仅内网
 
-# 安装基础依赖
-yum install -y java-1.8.0-openjdk-devel git docker
+# 仅需安装 Docker 和 Node.js 20+
+yum install -y docker
+
+# 安装 Node.js 20（Vite 8 要求 ≥20.19）
+curl -fsSL https://rpm.nodesource.com/setup_20.x | bash -
+yum install -y nodejs
 systemctl enable --now docker
 ```
+
+> JDK 和 Maven 在 Docker 构建阶段由 `maven:3.9-eclipse-temurin-8` 镜像提供，Nginx 由 `nginx:alpine` 容器运行，**均不依赖宿主机**。只有 Node.js 需要装在宿主机（管理后台构建产物 `dist/` 不在容器内）。
 
 #### 2. 安装和配置 MySQL
 

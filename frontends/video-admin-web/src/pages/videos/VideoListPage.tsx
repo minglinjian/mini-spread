@@ -251,7 +251,7 @@ export default function VideoListPage() {
         open={editModalOpen}
         video={editingVideo}
         onClose={() => setEditModalOpen(false)}
-        onSuccess={() => fetchData(page, keyword, statusFilter)}
+        onSuccess={() => fetchData(page, searchId, searchTitle, statusFilter)}
       />
 
       <Modal
