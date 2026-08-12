@@ -29,8 +29,8 @@ client.interceptors.response.use(
       if (status === 401) {
         localStorage.removeItem('token');
         // 不在登录页才跳转
-        if (window.location.pathname !== '/login') {
-          window.location.href = '/login';
+        if (window.location.pathname !== '/admin/login') {
+          window.location.href = '/admin/login';
         }
         message.error(data?.message || '用户名或密码错误');
       } else {
