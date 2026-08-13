@@ -18,6 +18,7 @@
 | 前端（小程序） | 微信小程序原生 | 性能最优，API 最全 |
 | 前端（管理后台） | React 19 + TypeScript + Vite | Ant Design 6 组件库 |
 | 后端框架 | Spring Boot 2.7.18 | 5 个独立应用 |
+| Redis 配置前缀 | `spring.redis.*`（Boot 2.7） | Boot 3.x 改为 `spring.data.redis.*`，用错前缀会被静默忽略、回退默认 localhost |
 | ORM | MyBatis-Plus | 简化单表 CRUD |
 | 数据库 | MySQL 8.x（共享） | 用户、视频、日志存储 |
 | 缓存 | Redis | 热门视频缓存（job-service 定时任务写入） |
