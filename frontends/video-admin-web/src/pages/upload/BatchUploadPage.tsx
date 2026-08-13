@@ -112,6 +112,7 @@ export default function BatchUploadPage() {
   const [localCsvFile, setLocalCsvFile] = useState<File | null>(null);
   const [localRows, setLocalRows] = useState<LocalRow[]>([]);
   const [folderFiles, setFolderFiles] = useState<Map<string, File>>(new Map());
+  const [folderPathSample, setFolderPathSample] = useState<string[]>([]);
   const [localUploading, setLocalUploading] = useState(false);
   const [summary, setSummary] = useState<{ success: number; failed: number } | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -160,6 +161,8 @@ export default function BatchUploadPage() {
     if (!files) return;
     const map = buildFileMap(files);
     setFolderFiles(map);
+    // 打印加载到的路径样例，方便确认选的文件夹层级是否正确
+    setFolderPathSample([...map.keys()].slice(0, 5));
     message.success(`已加载 ${map.size} 个文件`);
     e.target.value = ''; // 允许重复选择同一文件夹
   };
@@ -397,6 +400,25 @@ export default function BatchUploadPage() {
                       <Text type="warning">当前浏览器不支持文件夹选择，请使用 Chrome/Edge</Text>
                     )}
                   </Space>
+
+                  {folderPathSample.length > 0 && (
+                    <div
+                      style={{
+                        marginBottom: 16,
+                        background: '#fafafa',
+                        border: '1px solid #eee',
+                        borderRadius: 4,
+                        padding: '8px 12px',
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                      }}
+                    >
+                      <Text type="secondary">已加载路径示例（确认层级是否正确）：</Text>
+                      {folderPathSample.map((p) => (
+                        <div key={p}>{p}</div>
+                      ))}
+                    </div>
+                  )}
 
                   {localRows.length > 0 && (
                     <>
