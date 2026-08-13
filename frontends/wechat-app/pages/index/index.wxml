@@ -29,6 +29,7 @@
       <video-card
         video="{{item}}"
         isActive="{{index === currentIndex}}"
+        isPreload="{{index >= currentIndex - 1 && index <= currentIndex + 1}}"
         bind:play="onVideoPlay"
         bind:click="onVideoClick"
       />

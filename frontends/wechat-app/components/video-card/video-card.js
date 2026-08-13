@@ -20,6 +20,12 @@ Component({
     isActive: {
       type: Boolean,
       value: false
+    },
+
+    /** 是否在预加载窗口内（当前 ±1，只渲染不播放） */
+    isPreload: {
+      type: Boolean,
+      value: false
     }
   },
 
@@ -53,20 +59,21 @@ Component({
    */
   observers: {
     'isActive'(val) {
-      // 延迟获取 videoContext（确保组件已渲染）
-      if (!this.data._videoContext) {
-        this.data._videoContext = wx.createVideoContext(
-          'video-' + this.properties.video.id, this
-        )
-      }
-
       if (val) {
-        // 激活: 播放，清除之前的错误状态
-        this.setData({ showError: false, errorMsg: '' })
-        this.data._videoContext.play()
+        // 激活: 视频元素可能刚由 wx:if 渲染出来，
+        // 等下一帧渲染完成后再创建新的 context 并播放
+        wx.nextTick(() => {
+          this.data._videoContext = wx.createVideoContext(
+            'video-' + this.properties.video.id, this
+          )
+          this.setData({ showError: false, errorMsg: '' })
+          this.data._videoContext.play()
+        })
       } else {
-        // 非激活: 暂停，重置所有状态
-        this.data._videoContext.pause()
+        // 非激活: 暂停（元素在预加载窗口内仍存在），重置状态
+        if (this.data._videoContext) {
+          this.data._videoContext.pause()
+        }
         this.setData({
           isPlaying: false,
           showCover: true,

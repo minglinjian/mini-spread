@@ -8,8 +8,11 @@
 -->
 <view class="card-container">
   <!-- 视频播放器（全屏） -->
-  <!-- poster 属性：原生封面兜底，当自定义 cover-image 加载失败时仍能显示封面 -->
+  <!-- 只在渲染窗口内（当前 ±1）才创建原生播放器实例:
+       当前视频负责播放，相邻视频静默预加载，窗口外销毁释放资源。
+       避免同屏多个 video 实例导致真机媒体加载失败 -->
   <video
+    wx:if="{{isActive || isPreload}}"
     id="video-{{video.id}}"
     class="video-player"
     src="{{video.videoUrl}}"
