@@ -8,6 +8,7 @@
  */
 module.exports = {
   // 统一入口（Nginx 反向代理后不再区分端口）
-  baseUrl: 'http://192.168.1.8',
+  // 必须用 https：nginx 80 端口 301 跳 https，POST 请求跟随后会被降级成 GET
+  baseUrl: 'https://api.flowyflix.com',
 
 }
