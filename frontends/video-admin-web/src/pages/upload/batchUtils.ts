@@ -63,12 +63,33 @@ export function isHttpUrl(p: string): boolean {
 /**
  * 从文件夹文件 Map（key 为 webkitRelativePath 归一化结果）中查找文件
  * 找不到返回 undefined
+ *
+ * 降级匹配策略（兼容不同浏览器的 webkitRelativePath 差异）：
+ * ① 精确匹配        conver/001.jpg == conver/001.jpg
+ * ② 去掉首层再匹配  20260813/conver/001.jpg → conver/001.jpg
+ *    （macOS Chrome 会把所选文件夹名作为第一层带上）
  */
 export function findFile(
   fileMap: Map<string, File>,
   path: string
 ): File | undefined {
-  return fileMap.get(normalizePath(path));
+  const target = normalizePath(path);
+
+  // ① 精确匹配
+  const exact = fileMap.get(target);
+  if (exact) return exact;
+
+  // ② 去掉首层后匹配（唯一才返回，多个同名则视为不匹配，避免静默选错文件）
+  let strippedMatch: File | undefined;
+  let matchCount = 0;
+  for (const [key, file] of fileMap) {
+    const slash = key.indexOf('/');
+    if (slash > 0 && key.slice(slash + 1) === target) {
+      strippedMatch = file;
+      matchCount++;
+    }
+  }
+  return matchCount === 1 ? strippedMatch : undefined;
 }
 
 /**

@@ -89,4 +89,31 @@ describe('buildFileMap + findFile', () => {
 
     expect(findFile(map, 'covers/不存在.jpg')).toBeUndefined();
   });
+
+  it('macOS Chrome 路径带所选文件夹名首层，降级匹配成功', () => {
+    const list = [
+      { webkitRelativePath: '20260813/covers/001.jpg', name: '001.jpg', size: 1 },
+      { webkitRelativePath: '20260813/videos/001.mp4', name: '001.mp4', size: 2 },
+    ] as unknown as FileList;
+    const map = buildFileMap(list);
+
+    // CSV 路径无首层，去掉 macOS 多出的首层后匹配
+    const f = findFile(map, 'covers/001.jpg');
+    expect(f?.name).toBe('001.jpg');
+
+    // 精确匹配优先级更高
+    const f2 = findFile(map, '20260813/covers/001.jpg');
+    expect(f2?.name).toBe('001.jpg');
+  });
+
+  it('去掉首层后匹配到多个同名文件时返回 undefined（防选错）', () => {
+    const list = [
+      { webkitRelativePath: '20260813/covers/001.jpg', name: '001.jpg', size: 1 },
+      { webkitRelativePath: '20260809/covers/001.jpg', name: '001.jpg', size: 3 },
+    ] as unknown as FileList;
+    const map = buildFileMap(list);
+
+    // 两个文件去掉首层后都是 covers/001.jpg，歧义 → 不匹配
+    expect(findFile(map, 'covers/001.jpg')).toBeUndefined();
+  });
 });
