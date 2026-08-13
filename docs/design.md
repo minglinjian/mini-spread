@@ -289,6 +289,8 @@ location /data/ {
 }
 ```
 
+**注意：`/data/` location 必须在 80 端口 server 块中直通，不跳 HTTPS**。Java 8 的 `HttpURLConnection` 不跟随 http→https 跨协议重定向，跳转会把 301 页面（约 169B）当作文件内容上传。后端 `uploadToCos` 校验响应码非 200 直接报错，避免静默上传错误内容。
+
 `docker-compose.yml` 中通过 volume 将宿主机目录挂载到 nginx 容器：
 
 ```yaml

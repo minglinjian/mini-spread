@@ -281,6 +281,11 @@ public class VideoAdminServiceImpl implements VideoAdminService {
             java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(60000);
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                conn.disconnect();
+                throw new IOException("下载失败 [" + code + "]: " + path);
+            }
             contentLength = conn.getContentLengthLong();
             stream = conn.getInputStream();
         } else {
