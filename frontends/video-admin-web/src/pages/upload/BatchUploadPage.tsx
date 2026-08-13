@@ -18,6 +18,7 @@ import {
   InboxOutlined,
   FolderOpenOutlined,
   LinkOutlined,
+  CopyOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -27,72 +28,38 @@ import {
   saveVideo,
   type BatchUploadResult,
 } from '../../api/video';
+import {
+  parseCSV,
+  extOf,
+  buildFileMap,
+  findFile,
+  type ParsedRow,
+} from './batchUtils';
 
 const { Text, Title } = Typography;
 const { Dragger } = Upload;
 
-interface ParsedRow {
-  key: number;
-  title: string;
-  coverPath: string;
-  videoPath: string;
-}
-
 /** 模式 A 行状态 */
-type RowStatus = 'waiting' | 'uploading' | 'success' | 'failed';
+type RowStatus = 'waiting' | 'running' | 'success' | 'failed';
 
 interface LocalRow extends ParsedRow {
   status: RowStatus;
+  /** 当前执行步骤（失败时即失败步骤） */
+  step: string;
   error?: string;
 }
 
-/**
- * 解析 CSV 文本（处理双引号包裹的逗号）
- */
-function parseCSV(text: string): ParsedRow[] {
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .map((line, index) => {
-      const parts: string[] = [];
-      let current = '';
-      let inQuotes = false;
-      for (const ch of line) {
-        if (ch === '"') {
-          inQuotes = !inQuotes;
-          continue;
-        }
-        if (ch === ',' && !inQuotes) {
-          parts.push(current.trim());
-          current = '';
-          continue;
-        }
-        current += ch;
-      }
-      parts.push(current.trim());
+/** 执行步骤常量 */
+const STEP = {
+  MATCH: '匹配文件',
+  PREPARE: '准备签名',
+  COVER: '传封面',
+  VIDEO: '传视频',
+  SAVE: '写库',
+  DONE: '完成',
+} as const;
 
-      return {
-        key: index + 1,
-        title: parts[0] || '',
-        coverPath: parts[1] || '',
-        videoPath: parts[2] || '',
-      };
-    });
-}
-
-/** 取文件扩展名（含点） */
-function extOf(name: string): string {
-  const i = name.lastIndexOf('.');
-  return i >= 0 ? name.slice(i) : '';
-}
-
-/** 归一化相对路径：反斜杠转正斜杠，去掉 ./ 前缀 */
-function normalizePath(p: string): string {
-  return p.replace(/\\/g, '/').replace(/^\.\//, '');
-}
-
-/** CSV 解析结果表格列 */
+/** CSV 预览列（模式 B） */
 const previewColumns: ColumnsType<ParsedRow> = [
   { title: '#', dataIndex: 'key', width: 60 },
   {
@@ -103,14 +70,14 @@ const previewColumns: ColumnsType<ParsedRow> = [
       val ? val : <Text type="danger" italic>(空)</Text>,
   },
   {
-    title: '封面路径',
+    title: '封面URL',
     dataIndex: 'coverPath',
     ellipsis: true,
     render: (val: string) =>
       val ? val : <Text type="danger" italic>(空)</Text>,
   },
   {
-    title: '视频路径',
+    title: '视频URL',
     dataIndex: 'videoPath',
     ellipsis: true,
     render: (val: string) =>
@@ -146,6 +113,7 @@ export default function BatchUploadPage() {
   const [localRows, setLocalRows] = useState<LocalRow[]>([]);
   const [folderFiles, setFolderFiles] = useState<Map<string, File>>(new Map());
   const [localUploading, setLocalUploading] = useState(false);
+  const [summary, setSummary] = useState<{ success: number; failed: number } | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
 
   const parseCsvFile = (file: File, onParsed: (rows: ParsedRow[]) => void) => {
@@ -190,19 +158,10 @@ export default function BatchUploadPage() {
   const handleFolderChange = (e: ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files) return;
-    const map = new Map<string, File>();
-    for (const f of Array.from(files)) {
-      // webkitRelativePath: 文件相对所选文件夹的路径
-      const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath;
-      if (rel) map.set(normalizePath(rel), f);
-    }
+    const map = buildFileMap(files);
     setFolderFiles(map);
     message.success(`已加载 ${map.size} 个文件`);
     e.target.value = ''; // 允许重复选择同一文件夹
-  };
-
-  const findFile = (path: string): File | undefined => {
-    return folderFiles.get(normalizePath(path));
   };
 
   // ---------- 模式 A 提交 ----------
@@ -217,19 +176,21 @@ export default function BatchUploadPage() {
     }
 
     setLocalUploading(true);
+    setSummary(null);
     const rows = [...localRows];
     let success = 0;
-    const failures: Array<{ title: string; reason: string }> = [];
 
     for (const row of rows) {
-      const coverFile = findFile(row.coverPath);
-      const videoFile = findFile(row.videoPath);
+      // ① 匹配文件
+      row.step = STEP.MATCH;
+      setLocalRows([...rows]);
+      const coverFile = findFile(folderFiles, row.coverPath);
+      const videoFile = findFile(folderFiles, row.videoPath);
 
       if (!coverFile || !videoFile) {
         row.status = 'failed';
         row.error = `文件未找到: ${!coverFile ? row.coverPath : row.videoPath}`;
-        failures.push({ title: row.title, reason: row.error });
-        console.error(`[批量上传失败]「${row.title}」: ${row.error}`);
+        console.error(`[批量上传失败]「${row.title}」${row.step}失败: ${row.error}`);
         setLocalRows([...rows]);
         continue;
       }
@@ -239,39 +200,69 @@ export default function BatchUploadPage() {
       if (!coverExt || !videoExt) {
         row.status = 'failed';
         row.error = `文件缺少扩展名: ${!coverExt ? coverFile.name : videoFile.name}`;
-        failures.push({ title: row.title, reason: row.error });
-        console.error(`[批量上传失败]「${row.title}」: ${row.error}`);
+        console.error(`[批量上传失败]「${row.title}」${row.step}失败: ${row.error}`);
         setLocalRows([...rows]);
         continue;
       }
 
-      row.status = 'uploading';
+      row.status = 'running';
       setLocalRows([...rows]);
 
       try {
-        // ① 获取预签名 URL
+        // ② 获取预签名 URL
+        row.step = STEP.PREPARE;
+        setLocalRows([...rows]);
         const data = await prepareUpload(row.title, videoExt, coverExt);
-        // ② 直传 COS（先封面后视频）
+
+        // ③ 直传 COS（先封面后视频）
+        row.step = STEP.COVER;
+        setLocalRows([...rows]);
         await uploadToCos(data.coverUploadUrl, coverFile);
+
+        row.step = STEP.VIDEO;
+        setLocalRows([...rows]);
         await uploadToCos(data.videoUploadUrl, videoFile);
-        // ③ COS 成功后才写 MySQL
+
+        // ④ COS 成功后才写 MySQL
+        row.step = STEP.SAVE;
+        setLocalRows([...rows]);
         await saveVideo(row.title, data.videoKey, data.coverKey);
+
+        row.step = STEP.DONE;
         row.status = 'success';
         success++;
       } catch (e) {
         row.status = 'failed';
         row.error = e instanceof Error ? e.message : String(e);
-        failures.push({ title: row.title, reason: row.error });
-        console.error(`[批量上传失败]「${row.title}」: ${row.error}`);
+        console.error(`[批量上传失败]「${row.title}」${row.step}失败: ${row.error}`);
       }
       setLocalRows([...rows]);
     }
 
     setLocalUploading(false);
-    message.info(`完成：成功 ${success} 条，失败 ${failures.length} 条`);
+    const failed = rows.length - success;
+    setSummary({ success, failed });
+    message.info(`完成：成功 ${success} 条，失败 ${failed} 条`);
   };
 
-  // ---------- 模式 A 行状态列 ----------
+  /** 复制全部失败原因 */
+  const copyFailures = async () => {
+    const failures = localRows
+      .filter((r) => r.status === 'failed')
+      .map((r) => `「${r.title}」${r.step}失败: ${r.error}`);
+    if (failures.length === 0) {
+      message.info('没有失败记录');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(failures.join('\n'));
+      message.success('失败原因已复制到剪贴板');
+    } catch {
+      message.error('复制失败，请手动选中文本复制');
+    }
+  };
+
+  // ---------- 模式 A 表格列 ----------
   const localColumns: ColumnsType<LocalRow> = [
     { title: '#', dataIndex: 'key', width: 50 },
     { title: '标题', dataIndex: 'title', ellipsis: true },
@@ -280,7 +271,7 @@ export default function BatchUploadPage() {
       dataIndex: 'coverPath',
       ellipsis: true,
       render: (val: string, row) => (
-        <Text type={row.status === 'failed' && !findFile(val) ? 'danger' : undefined}>
+        <Text type={row.status === 'failed' && !findFile(folderFiles, val) ? 'danger' : undefined}>
           {val}
         </Text>
       ),
@@ -290,27 +281,33 @@ export default function BatchUploadPage() {
       dataIndex: 'videoPath',
       ellipsis: true,
       render: (val: string, row) => (
-        <Text type={row.status === 'failed' && !findFile(val) ? 'danger' : undefined}>
+        <Text type={row.status === 'failed' && !findFile(folderFiles, val) ? 'danger' : undefined}>
           {val}
         </Text>
       ),
     },
     {
-      title: '状态',
+      title: '步骤',
+      dataIndex: 'step',
+      width: 90,
+      render: (step: string) => <Text type="secondary">{step}</Text>,
+    },
+    {
+      title: '结果',
       dataIndex: 'status',
-      width: 110,
+      width: 220,
       render: (status: RowStatus, row) => {
         switch (status) {
           case 'waiting':
             return <Tag>等待</Tag>;
-          case 'uploading':
+          case 'running':
             return <Tag color="processing">上传中</Tag>;
           case 'success':
             return <Tag color="success">成功</Tag>;
           case 'failed':
             return (
-              <Text type="danger" title={row.error}>
-                失败
+              <Text type="danger" style={{ fontSize: 12 }}>
+                {row.error}
               </Text>
             );
         }
@@ -320,7 +317,7 @@ export default function BatchUploadPage() {
 
   return (
     <div>
-      <Card title="批量上传视频" style={{ maxWidth: 1000 }}>
+      <Card title="批量上传视频" style={{ maxWidth: 1100 }}>
         <Tabs
           items={[
             {
@@ -347,13 +344,18 @@ export default function BatchUploadPage() {
                       parseCsvFile(f, (rows) => {
                         setLocalCsvFile(f);
                         setLocalRows(
-                          rows.map((r) => ({ ...r, status: 'waiting' as RowStatus }))
+                          rows.map((r) => ({
+                            ...r,
+                            status: 'waiting' as RowStatus,
+                            step: '等待',
+                          }))
                         );
                       })
                     }
                     onRemove={() => {
                       setLocalCsvFile(null);
                       setLocalRows([]);
+                      setSummary(null);
                     }}
                     fileList={
                       localCsvFile
@@ -398,12 +400,34 @@ export default function BatchUploadPage() {
 
                   {localRows.length > 0 && (
                     <>
+                      {summary && (
+                        <Alert
+                          type={summary.failed > 0 ? 'warning' : 'success'}
+                          showIcon
+                          style={{ marginBottom: 16 }}
+                          message={
+                            <Space size="large">
+                              <span>成功 {summary.success} 条</span>
+                              <span>失败 {summary.failed} 条</span>
+                              {summary.failed > 0 && (
+                                <Button
+                                  size="small"
+                                  icon={<CopyOutlined />}
+                                  onClick={copyFailures}
+                                >
+                                  复制全部失败原因
+                                </Button>
+                              )}
+                            </Space>
+                          }
+                        />
+                      )}
                       <Table
                         columns={localColumns}
                         dataSource={localRows}
                         pagination={false}
                         size="small"
-                        scroll={{ y: 300 }}
+                        scroll={{ y: 320 }}
                         style={{ marginBottom: 16 }}
                       />
                       <Space style={{ justifyContent: 'flex-end', width: '100%' }}>

@@ -295,23 +295,50 @@ public class VideoAdminServiceImpl implements VideoAdminService {
 
     /**
      * 上传文件到 COS，仅支持 HTTP(S) URL
+     * 手动跟随重定向：Java 8 HttpURLConnection 自动跟随 301 后
+     * getInputStream() 返回空流，导致 COS 写入 0 字节
      */
     private void uploadToCos(String path, String cosKey, String contentType) throws IOException {
         if (!path.startsWith("http://") && !path.startsWith("https://")) {
             throw new IOException("仅支持 HTTP(S) 地址: " + path);
         }
 
-        java.net.URL url = new java.net.URL(path);
-        java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(60000);
-        int code = conn.getResponseCode();
-        if (code != 200) {
-            conn.disconnect();
-            throw new IOException("下载失败 [" + code + "]: " + path);
-        }
-        long contentLength = conn.getContentLengthLong();
+        java.net.HttpURLConnection conn = null;
+        String currentUrl = path;
+        boolean ok = false;
 
+        for (int redirect = 0; redirect <= 5; redirect++) {
+            java.net.URL url = new java.net.URL(currentUrl);
+            conn = (java.net.HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(60000);
+            int code = conn.getResponseCode();
+
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String location = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (location == null) {
+                    throw new IOException("重定向缺少 Location 头: " + currentUrl);
+                }
+                // 支持相对路径 Location
+                currentUrl = new java.net.URL(new java.net.URL(currentUrl), location).toString();
+                log.info("跟随重定向: {} -> {}", path, currentUrl);
+                continue;
+            }
+            if (code != 200) {
+                conn.disconnect();
+                throw new IOException("下载失败 [" + code + "]: " + currentUrl);
+            }
+            ok = true;
+            break;
+        }
+
+        if (!ok) {
+            throw new IOException("重定向次数超过 5 次: " + path);
+        }
+
+        long contentLength = conn.getContentLengthLong();
         try (java.io.InputStream s = conn.getInputStream()) {
             ObjectMetadata meta = new ObjectMetadata();
             meta.setContentType(contentType);
