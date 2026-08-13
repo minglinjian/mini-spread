@@ -200,7 +200,7 @@ public class VideoAdminServiceImpl implements VideoAdminService {
     }
 
     /**
-     * 批量上传视频 — 解析 CSV，从本地路径上传文件到 COS 并入库
+     * 批量上传视频 — 解析 CSV，从 HTTP(S) URL 下载文件上传到 COS 并入库
      */
     @Override
     public BatchUploadResult batchUpload(MultipartFile file) {
@@ -218,7 +218,7 @@ public class VideoAdminServiceImpl implements VideoAdminService {
 
                 String[] parts = parseCSVLine(line);
                 if (parts.length < 3) {
-                    result.addFailure(lineNumber, "", "格式错误：需要 3 列（标题,封面路径,视频路径），实际 " + parts.length + " 列");
+                    result.addFailure(lineNumber, "", "格式错误：需要 3 列（标题,封面URL,视频URL），实际 " + parts.length + " 列");
                     continue;
                 }
 
@@ -231,11 +231,13 @@ public class VideoAdminServiceImpl implements VideoAdminService {
                     continue;
                 }
 
+                String coverKey = null;
+                String videoKey = null;
                 try {
                     String coverExt = getExtension(coverPath);
-                    String coverKey = "covers/" + UUID.randomUUID().toString() + coverExt;
+                    coverKey = "covers/" + UUID.randomUUID().toString() + coverExt;
                     String videoExt = getExtension(videoPath);
-                    String videoKey = "videos/" + UUID.randomUUID().toString() + videoExt;
+                    videoKey = "videos/" + UUID.randomUUID().toString() + videoExt;
 
                     uploadToCos(coverPath, coverKey, "image/jpeg");
                     uploadToCos(videoPath, videoKey, "video/mp4");
@@ -251,6 +253,9 @@ public class VideoAdminServiceImpl implements VideoAdminService {
                     result.setSuccess(result.getSuccess() + 1);
                     log.info("批量上传成功 [行{}]: title={}", lineNumber, title);
                 } catch (Exception e) {
+                    // 清理本行已上传的 COS 对象，避免孤儿文件
+                    cleanupCosObject(coverKey);
+                    cleanupCosObject(videoKey);
                     log.error("批量上传失败 [行{}]: title={}, reason={}", lineNumber, title, e.getMessage());
                     result.addFailure(lineNumber, title, e.getMessage());
                 }
@@ -264,40 +269,50 @@ public class VideoAdminServiceImpl implements VideoAdminService {
         return result;
     }
 
+    /**
+     * 删除 COS 对象（失败清理用，忽略删除异常）
+     */
+    private void cleanupCosObject(String key) {
+        if (key == null) return;
+        try {
+            cosClient.deleteObject(cosConfig.getBucket(), key);
+            log.info("已清理 COS 对象: {}", key);
+        } catch (Exception e) {
+            log.warn("清理 COS 对象失败: {}, reason={}", key, e.getMessage());
+        }
+    }
+
     private String getExtension(String path) {
-        int dot = path.lastIndexOf('.');
-        return dot >= 0 ? path.substring(dot) : "";
+        // 去掉 URL query 参数再取扩展名
+        String p = path;
+        int q = p.indexOf('?');
+        if (q >= 0) {
+            p = p.substring(0, q);
+        }
+        int dot = p.lastIndexOf('.');
+        return dot >= 0 ? p.substring(dot) : "";
     }
 
     /**
-     * 上传文件到 COS，支持 HTTP(S) URL 或本地文件路径
+     * 上传文件到 COS，仅支持 HTTP(S) URL
      */
     private void uploadToCos(String path, String cosKey, String contentType) throws IOException {
-        long contentLength;
-        java.io.InputStream stream;
-
-        if (path.startsWith("http://") || path.startsWith("https://")) {
-            java.net.URL url = new java.net.URL(path);
-            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(60000);
-            int code = conn.getResponseCode();
-            if (code != 200) {
-                conn.disconnect();
-                throw new IOException("下载失败 [" + code + "]: " + path);
-            }
-            contentLength = conn.getContentLengthLong();
-            stream = conn.getInputStream();
-        } else {
-            java.io.File file = new java.io.File(path);
-            if (!file.exists()) {
-                throw new IOException("文件不存在: " + path);
-            }
-            contentLength = file.length();
-            stream = new java.io.FileInputStream(file);
+        if (!path.startsWith("http://") && !path.startsWith("https://")) {
+            throw new IOException("仅支持 HTTP(S) 地址: " + path);
         }
 
-        try (java.io.InputStream s = stream) {
+        java.net.URL url = new java.net.URL(path);
+        java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(60000);
+        int code = conn.getResponseCode();
+        if (code != 200) {
+            conn.disconnect();
+            throw new IOException("下载失败 [" + code + "]: " + path);
+        }
+        long contentLength = conn.getContentLengthLong();
+
+        try (java.io.InputStream s = conn.getInputStream()) {
             ObjectMetadata meta = new ObjectMetadata();
             meta.setContentType(contentType);
             meta.setContentLength(contentLength);

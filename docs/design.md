@@ -81,7 +81,7 @@ job-service 内部:
                        ──► 写入 Redis video:popular
 ```
 
-> **部署方式**：5 个服务 + Nginx 通过 Docker Compose 运行在腾讯云 CVM，MySQL/Redis 裸装在 CVM（后续可平滑迁移 TencentDB）。COS Bucket 私有读写，上传通过预签名 URL 前端直传，下载/播放通过 CDN 回源鉴权访问。视频数据不经过 CVM，零带宽消耗。批量上传通过 Nginx 静态文件服务（`/data/` location + volume 挂载）暴露 CVM 宿主机关闭目录，容器内通过 `http://nginx/data/` 内网访问。job-service 纯后台运行，无 HTTP 端点。
+> **部署方式**：5 个服务 + Nginx 通过 Docker Compose 运行在腾讯云 CVM，MySQL/Redis 裸装在 CVM（后续可平滑迁移 TencentDB）。COS Bucket 私有读写，上传通过预签名 URL 前端直传，下载/播放通过 CDN 回源鉴权访问。视频数据不经过 CVM，零带宽消耗。批量上传与 CVM 文件系统解耦：本地文件模式前端直传 COS，网络地址模式后端从 HTTP(S) URL 下载。job-service 纯后台运行，无 HTTP 端点。
 
 ### 各服务职责
 
@@ -279,31 +279,31 @@ openssl req -x509 -newkey rsa:2048 \
 
 **生产部署：** 推荐在 CDN 层面做 HTTPS 终止（腾讯云 CDN 免费证书），源站 Nginx 仅监听 80 端口。如仍需 Nginx 直接处理 HTTPS，替换真实证书到 `config/ssl/` 目录。
 
-### 批量上传文件服务
+### 批量上传（双模式，与 CVM 解耦）
 
-nginx 提供 `/data/` location 暴露 CVM 宿主机关闭目录，供批量上传（batch-upload）从容器内通过 HTTP 读取文件后上传 COS：
+批量上传页提供两个 Tab，均使用 CSV 格式输入，文件与 CVM 服务器无耦合：
 
-```nginx
-location /data/ {
-    alias /data/;
-}
-```
+#### 模式 A：本地文件（前端直传）
 
-**注意：`/data/` location 必须在 80 端口 server 块中直通，不跳 HTTPS**。Java 8 的 `HttpURLConnection` 不跟随 http→https 跨协议重定向，跳转会把 301 页面（约 169B）当作文件内容上传。后端 `uploadToCos` 校验响应码非 200 直接报错，避免静默上传错误内容。
-
-`docker-compose.yml` 中通过 volume 将宿主机目录挂载到 nginx 容器：
-
-```yaml
-- ${UPLOAD_BASE_DIR:-/home/ubuntu/uploads}:/data:ro
-```
-
-CSV 中的文件路径使用容器内 URL，走 docker 内网，不消耗公网带宽：
+- CSV 使用**相对路径**（相对用户选择的文件夹），前端读取本地文件后通过预签名 URL 直传 COS，**不经过 CVM，零带宽消耗**
+- 仅 Chrome/Edge 支持文件夹选择（`<input webkitdirectory>`），文件通过 `webkitRelativePath` 与 CSV 相对路径匹配
+- 每行独立执行：`prepare-upload` → PUT 封面/视频到 COS → `save` 写 MySQL（**COS 成功后才写库**）
+- 行级失败不阻塞其它行，页面显示每行状态，失败原因打印 `console.error`
 
 ```
-标题,http://nginx/data/covers/001.jpg,http://nginx/data/videos/001.mp4
+CSV: 标题,covers/001.jpg,videos/001.mp4
 ```
 
-本地开发时无需 nginx，CSV 直接使用本机绝对路径即可。`batchUpload` 方法自动识别路径类型（`http://` 开头 → HTTP 下载，否则 → File API 本地读取）。
+#### 模式 B：网络地址（后端下载）
+
+- CSV 使用 HTTP(S) URL，后端 `batchUpload` 下载 → `putObject` COS → `insert` MySQL（**COS 成功后才写库**）
+- 文件可位于任意可访问的 https 地址，与 CVM 无耦合
+- 失败时删除该行已上传的 COS 对象（防孤儿文件），逐行 `log.error`
+- `uploadToCos` 校验响应码非 200 直接报错（Java 8 的 `HttpURLConnection` 不跟随 http→https 跨协议重定向，跳转会把 301 页当文件内容上传）
+
+```
+CSV: 标题,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
+```
 
 ---
 
@@ -747,10 +747,10 @@ VideoAdminController
 
   POST   /api/admin/video/{id}/offline     # 下架
 
-  POST   /api/admin/video/batch-upload     # 批量上传（CSV）
-    → 接收 CSV 文件（标题,封面路径,视频路径）
-    → 封面/视频路径支持 HTTP URL 或本地绝对路径
-    → 逐行上传到 COS 并入库
+  POST   /api/admin/video/batch-upload     # 批量上传（CSV，网络地址模式）
+    → 接收 CSV 文件（标题,封面URL,视频URL）
+    → 仅支持 HTTP(S) URL，非 200 响应码直接报错
+    → 逐行：下载 → putObject COS → insert MySQL（失败清理已传 COS 对象）
     → 返回 BatchUploadResult（success/failure 列表）
 ```
 

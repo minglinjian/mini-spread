@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
 import {
   Card,
   Upload,
@@ -9,10 +10,23 @@ import {
   Tag,
   Space,
   Typography,
+  Tabs,
+  Alert,
 } from 'antd';
-import { UploadOutlined, InboxOutlined } from '@ant-design/icons';
+import {
+  UploadOutlined,
+  InboxOutlined,
+  FolderOpenOutlined,
+  LinkOutlined,
+} from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import { batchUpload, type BatchUploadResult } from '../../api/video';
+import {
+  batchUpload,
+  prepareUpload,
+  uploadToCos,
+  saveVideo,
+  type BatchUploadResult,
+} from '../../api/video';
 
 const { Text, Title } = Typography;
 const { Dragger } = Upload;
@@ -22,6 +36,14 @@ interface ParsedRow {
   title: string;
   coverPath: string;
   videoPath: string;
+}
+
+/** 模式 A 行状态 */
+type RowStatus = 'waiting' | 'uploading' | 'success' | 'failed';
+
+interface LocalRow extends ParsedRow {
+  status: RowStatus;
+  error?: string;
 }
 
 /**
@@ -59,27 +81,83 @@ function parseCSV(text: string): ParsedRow[] {
     });
 }
 
+/** 取文件扩展名（含点） */
+function extOf(name: string): string {
+  const i = name.lastIndexOf('.');
+  return i >= 0 ? name.slice(i) : '';
+}
+
+/** 归一化相对路径：反斜杠转正斜杠，去掉 ./ 前缀 */
+function normalizePath(p: string): string {
+  return p.replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+/** CSV 解析结果表格列 */
+const previewColumns: ColumnsType<ParsedRow> = [
+  { title: '#', dataIndex: 'key', width: 60 },
+  {
+    title: '标题',
+    dataIndex: 'title',
+    ellipsis: true,
+    render: (val: string) =>
+      val ? val : <Text type="danger" italic>(空)</Text>,
+  },
+  {
+    title: '封面路径',
+    dataIndex: 'coverPath',
+    ellipsis: true,
+    render: (val: string) =>
+      val ? val : <Text type="danger" italic>(空)</Text>,
+  },
+  {
+    title: '视频路径',
+    dataIndex: 'videoPath',
+    ellipsis: true,
+    render: (val: string) =>
+      val ? val : <Text type="danger" italic>(空)</Text>,
+  },
+];
+
+const failureColumns: ColumnsType<BatchUploadResult['failures'][number]> = [
+  { title: '行号', dataIndex: 'line', width: 80 },
+  { title: '标题', dataIndex: 'title', ellipsis: true },
+  {
+    title: '失败原因',
+    dataIndex: 'reason',
+    ellipsis: true,
+    render: (val: string) => <Text type="danger">{val}</Text>,
+  },
+];
+
+const browserSupportsFolder =
+  typeof HTMLInputElement !== 'undefined' &&
+  'webkitdirectory' in HTMLInputElement.prototype;
+
 export default function BatchUploadPage() {
-  const [csvFile, setCSVFile] = useState<File | null>(null);
+  // ============ 模式 B：网络地址 CSV ============
+  const [csvFile, setCsvFile] = useState<File | null>(null);
   const [parsedData, setParsedData] = useState<ParsedRow[]>([]);
   const [uploading, setUploading] = useState(false);
   const [resultModalOpen, setResultModalOpen] = useState(false);
   const [result, setResult] = useState<BatchUploadResult | null>(null);
 
-  const handleFileChange = (file: File) => {
-    setCSVFile(file);
+  // ============ 模式 A：本地文件夹 + CSV ============
+  const [localCsvFile, setLocalCsvFile] = useState<File | null>(null);
+  const [localRows, setLocalRows] = useState<LocalRow[]>([]);
+  const [folderFiles, setFolderFiles] = useState<Map<string, File>>(new Map());
+  const [localUploading, setLocalUploading] = useState(false);
+  const folderInputRef = useRef<HTMLInputElement>(null);
 
+  const parseCsvFile = (file: File, onParsed: (rows: ParsedRow[]) => void) => {
     const reader = new FileReader();
     reader.onload = (e) => {
-      const text = e.target?.result as string;
-      const rows = parseCSV(text);
-      setParsedData(rows);
+      onParsed(parseCSV(e.target?.result as string));
     };
     reader.readAsText(file, 'UTF-8');
-
     return false; // 阻止自动上传
   };
 
+  // ---------- 模式 B 提交 ----------
   const handleSubmit = async () => {
     if (!csvFile) {
       message.warning('请先选择 CSV 文件');
@@ -95,148 +173,337 @@ export default function BatchUploadPage() {
       const res = await batchUpload(csvFile);
       setResult(res);
       setResultModalOpen(true);
-    } catch {
-      // error handled in interceptor
+      if (res.failures.length > 0) {
+        res.failures.forEach((f) =>
+          console.error(`[批量上传失败] 行${f.line}「${f.title}」: ${f.reason}`)
+        );
+      }
+    } catch (e) {
+      message.error('批量上传请求失败');
+      console.error('[批量上传请求失败]', e);
     } finally {
       setUploading(false);
     }
   };
 
-  const previewColumns: ColumnsType<ParsedRow> = [
-    {
-      title: '#',
-      dataIndex: 'key',
-      width: 60,
-    },
-    {
-      title: '标题',
-      dataIndex: 'title',
-      ellipsis: true,
-      render: (val: string) =>
-        val ? (
-          val
-        ) : (
-          <Text type="danger" italic>
-            (空)
-          </Text>
-        ),
-    },
+  // ---------- 模式 A 文件夹选择 ----------
+  const handleFolderChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files) return;
+    const map = new Map<string, File>();
+    for (const f of Array.from(files)) {
+      // webkitRelativePath: 文件相对所选文件夹的路径
+      const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath;
+      if (rel) map.set(normalizePath(rel), f);
+    }
+    setFolderFiles(map);
+    message.success(`已加载 ${map.size} 个文件`);
+    e.target.value = ''; // 允许重复选择同一文件夹
+  };
+
+  const findFile = (path: string): File | undefined => {
+    return folderFiles.get(normalizePath(path));
+  };
+
+  // ---------- 模式 A 提交 ----------
+  const handleLocalSubmit = async () => {
+    if (localRows.length === 0) {
+      message.warning('请先选择 CSV 文件');
+      return;
+    }
+    if (folderFiles.size === 0) {
+      message.warning('请先选择包含封面和视频的文件夹');
+      return;
+    }
+
+    setLocalUploading(true);
+    const rows = [...localRows];
+    let success = 0;
+    const failures: Array<{ title: string; reason: string }> = [];
+
+    for (const row of rows) {
+      const coverFile = findFile(row.coverPath);
+      const videoFile = findFile(row.videoPath);
+
+      if (!coverFile || !videoFile) {
+        row.status = 'failed';
+        row.error = `文件未找到: ${!coverFile ? row.coverPath : row.videoPath}`;
+        failures.push({ title: row.title, reason: row.error });
+        console.error(`[批量上传失败]「${row.title}」: ${row.error}`);
+        setLocalRows([...rows]);
+        continue;
+      }
+
+      const coverExt = extOf(coverFile.name);
+      const videoExt = extOf(videoFile.name);
+      if (!coverExt || !videoExt) {
+        row.status = 'failed';
+        row.error = `文件缺少扩展名: ${!coverExt ? coverFile.name : videoFile.name}`;
+        failures.push({ title: row.title, reason: row.error });
+        console.error(`[批量上传失败]「${row.title}」: ${row.error}`);
+        setLocalRows([...rows]);
+        continue;
+      }
+
+      row.status = 'uploading';
+      setLocalRows([...rows]);
+
+      try {
+        // ① 获取预签名 URL
+        const data = await prepareUpload(row.title, videoExt, coverExt);
+        // ② 直传 COS（先封面后视频）
+        await uploadToCos(data.coverUploadUrl, coverFile);
+        await uploadToCos(data.videoUploadUrl, videoFile);
+        // ③ COS 成功后才写 MySQL
+        await saveVideo(row.title, data.videoKey, data.coverKey);
+        row.status = 'success';
+        success++;
+      } catch (e) {
+        row.status = 'failed';
+        row.error = e instanceof Error ? e.message : String(e);
+        failures.push({ title: row.title, reason: row.error });
+        console.error(`[批量上传失败]「${row.title}」: ${row.error}`);
+      }
+      setLocalRows([...rows]);
+    }
+
+    setLocalUploading(false);
+    message.info(`完成：成功 ${success} 条，失败 ${failures.length} 条`);
+  };
+
+  // ---------- 模式 A 行状态列 ----------
+  const localColumns: ColumnsType<LocalRow> = [
+    { title: '#', dataIndex: 'key', width: 50 },
+    { title: '标题', dataIndex: 'title', ellipsis: true },
     {
       title: '封面路径',
       dataIndex: 'coverPath',
       ellipsis: true,
-      render: (val: string) =>
-        val ? (
-          val
-        ) : (
-          <Text type="danger" italic>
-            (空)
-          </Text>
-        ),
+      render: (val: string, row) => (
+        <Text type={row.status === 'failed' && !findFile(val) ? 'danger' : undefined}>
+          {val}
+        </Text>
+      ),
     },
     {
       title: '视频路径',
       dataIndex: 'videoPath',
       ellipsis: true,
-      render: (val: string) =>
-        val ? (
-          val
-        ) : (
-          <Text type="danger" italic>
-            (空)
-          </Text>
-        ),
-    },
-  ];
-
-  const failureColumns: ColumnsType<BatchUploadResult['failures'][number]> = [
-    {
-      title: '行号',
-      dataIndex: 'line',
-      width: 80,
+      render: (val: string, row) => (
+        <Text type={row.status === 'failed' && !findFile(val) ? 'danger' : undefined}>
+          {val}
+        </Text>
+      ),
     },
     {
-      title: '标题',
-      dataIndex: 'title',
-      ellipsis: true,
-    },
-    {
-      title: '失败原因',
-      dataIndex: 'reason',
-      ellipsis: true,
-      render: (val: string) => <Text type="danger">{val}</Text>,
+      title: '状态',
+      dataIndex: 'status',
+      width: 110,
+      render: (status: RowStatus, row) => {
+        switch (status) {
+          case 'waiting':
+            return <Tag>等待</Tag>;
+          case 'uploading':
+            return <Tag color="processing">上传中</Tag>;
+          case 'success':
+            return <Tag color="success">成功</Tag>;
+          case 'failed':
+            return (
+              <Text type="danger" title={row.error}>
+                失败
+              </Text>
+            );
+        }
+      },
     },
   ];
 
   return (
     <div>
-      <Card title="批量上传视频" style={{ maxWidth: 900 }}>
-        <div style={{ marginBottom: 16 }}>
-          <Text type="secondary">
-            上传 CSV 文件，每行格式：标题,封面路径,视频路径 （逗号分隔，UTF-8
-            编码）。标题含逗号时请用双引号包裹。封面和视频路径需为服务器本地可访问的绝对路径。
-          </Text>
-        </div>
+      <Card title="批量上传视频" style={{ maxWidth: 1000 }}>
+        <Tabs
+          items={[
+            {
+              key: 'local',
+              label: (
+                <span>
+                  <FolderOpenOutlined /> 本地文件
+                </span>
+              ),
+              children: (
+                <div>
+                  <Alert
+                    type="info"
+                    showIcon
+                    style={{ marginBottom: 16 }}
+                    message="CSV 使用相对路径（相对所选文件夹），前端直传 COS，不经过服务器"
+                    description="CSV 格式：标题,封面相对路径,视频相对路径。例：养生视频,covers/001.jpg,videos/001.mp4。仅 Chrome/Edge 支持文件夹选择。"
+                  />
 
-        <div style={{ marginBottom: 24 }}>
-          <Dragger
-            accept=".csv,text/csv"
-            maxCount={1}
-            beforeUpload={handleFileChange}
-            onRemove={() => {
-              setCSVFile(null);
-              setParsedData([]);
-            }}
-            fileList={
-              csvFile
-                ? [
-                    {
-                      uid: '-1',
-                      name: csvFile.name,
-                      status: 'done',
-                    } as never,
-                  ]
-                : []
-            }
-          >
-            <p className="ant-upload-drag-icon">
-              <InboxOutlined />
-            </p>
-            <p className="ant-upload-text">点击或拖拽 CSV 文件到此区域</p>
-            <p className="ant-upload-hint">仅支持 .csv 文件</p>
-          </Dragger>
-        </div>
+                  <Dragger
+                    accept=".csv,text/csv"
+                    maxCount={1}
+                    beforeUpload={(f) =>
+                      parseCsvFile(f, (rows) => {
+                        setLocalCsvFile(f);
+                        setLocalRows(
+                          rows.map((r) => ({ ...r, status: 'waiting' as RowStatus }))
+                        );
+                      })
+                    }
+                    onRemove={() => {
+                      setLocalCsvFile(null);
+                      setLocalRows([]);
+                    }}
+                    fileList={
+                      localCsvFile
+                        ? [
+                            {
+                              uid: '-1',
+                              name: localCsvFile.name,
+                              status: 'done',
+                            } as never,
+                          ]
+                        : []
+                    }
+                  >
+                    <p className="ant-upload-drag-icon">
+                      <InboxOutlined />
+                    </p>
+                    <p className="ant-upload-text">点击或拖拽 CSV 文件到此区域</p>
+                    <p className="ant-upload-hint">仅支持 .csv 文件，使用相对路径</p>
+                  </Dragger>
 
-        {parsedData.length > 0 && (
-          <>
-            <Table
-              columns={previewColumns}
-              dataSource={parsedData}
-              pagination={false}
-              size="small"
-              scroll={{ y: 300 }}
-              style={{ marginBottom: 16 }}
-              caption={
-                <Text strong>
-                  预览（共 {parsedData.length} 条）
-                </Text>
-              }
-            />
+                  <Space style={{ marginTop: 16, marginBottom: 16 }}>
+                    <Button
+                      icon={<FolderOpenOutlined />}
+                      onClick={() => folderInputRef.current?.click()}
+                      disabled={!browserSupportsFolder}
+                    >
+                      选择文件夹（{folderFiles.size} 个文件）
+                    </Button>
+                    <input
+                      ref={folderInputRef}
+                      type="file"
+                      style={{ display: 'none' }}
+                      // @ts-expect-error webkitdirectory 非标准属性，Chrome/Edge 支持
+                      webkitdirectory=""
+                      multiple
+                      onChange={handleFolderChange}
+                    />
+                    {!browserSupportsFolder && (
+                      <Text type="warning">当前浏览器不支持文件夹选择，请使用 Chrome/Edge</Text>
+                    )}
+                  </Space>
 
-            <Space style={{ justifyContent: 'flex-end', width: '100%' }}>
-              <Text type="secondary">共 {parsedData.length} 条</Text>
-              <Button
-                type="primary"
-                icon={<UploadOutlined />}
-                loading={uploading}
-                onClick={handleSubmit}
-                size="large"
-              >
-                提交批量上传
-              </Button>
-            </Space>
-          </>
-        )}
+                  {localRows.length > 0 && (
+                    <>
+                      <Table
+                        columns={localColumns}
+                        dataSource={localRows}
+                        pagination={false}
+                        size="small"
+                        scroll={{ y: 300 }}
+                        style={{ marginBottom: 16 }}
+                      />
+                      <Space style={{ justifyContent: 'flex-end', width: '100%' }}>
+                        <Text type="secondary">共 {localRows.length} 条</Text>
+                        <Button
+                          type="primary"
+                          icon={<UploadOutlined />}
+                          loading={localUploading}
+                          onClick={handleLocalSubmit}
+                          size="large"
+                        >
+                          开始批量上传
+                        </Button>
+                      </Space>
+                    </>
+                  )}
+                </div>
+              ),
+            },
+            {
+              key: 'url',
+              label: (
+                <span>
+                  <LinkOutlined /> 网络地址
+                </span>
+              ),
+              children: (
+                <div>
+                  <Alert
+                    type="info"
+                    showIcon
+                    style={{ marginBottom: 16 }}
+                    message="CSV 使用 HTTP(S) 地址，服务器下载后上传 COS"
+                    description="CSV 格式：标题,封面URL,视频URL。例：养生视频,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4"
+                  />
+
+                  <Dragger
+                    accept=".csv,text/csv"
+                    maxCount={1}
+                    beforeUpload={(f) =>
+                      parseCsvFile(f, (rows) => {
+                        setCsvFile(f);
+                        setParsedData(rows);
+                      })
+                    }
+                    onRemove={() => {
+                      setCsvFile(null);
+                      setParsedData([]);
+                    }}
+                    fileList={
+                      csvFile
+                        ? [
+                            {
+                              uid: '-1',
+                              name: csvFile.name,
+                              status: 'done',
+                            } as never,
+                          ]
+                        : []
+                    }
+                  >
+                    <p className="ant-upload-drag-icon">
+                      <InboxOutlined />
+                    </p>
+                    <p className="ant-upload-text">点击或拖拽 CSV 文件到此区域</p>
+                    <p className="ant-upload-hint">仅支持 .csv 文件，使用 HTTP(S) 地址</p>
+                  </Dragger>
+
+                  {parsedData.length > 0 && (
+                    <>
+                      <Table
+                        columns={previewColumns}
+                        dataSource={parsedData}
+                        pagination={false}
+                        size="small"
+                        scroll={{ y: 300 }}
+                        style={{ marginTop: 16, marginBottom: 16 }}
+                        caption={
+                          <Text strong>预览（共 {parsedData.length} 条）</Text>
+                        }
+                      />
+                      <Space style={{ justifyContent: 'flex-end', width: '100%' }}>
+                        <Text type="secondary">共 {parsedData.length} 条</Text>
+                        <Button
+                          type="primary"
+                          icon={<UploadOutlined />}
+                          loading={uploading}
+                          onClick={handleSubmit}
+                          size="large"
+                        >
+                          提交批量上传
+                        </Button>
+                      </Space>
+                    </>
+                  )}
+                </div>
+              ),
+            },
+          ]}
+        />
       </Card>
 
       <Modal
