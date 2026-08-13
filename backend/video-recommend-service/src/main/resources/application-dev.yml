@@ -31,6 +31,12 @@ mybatis-plus:
 
 mini-spread:
   cdn-domain: ${COS_CDN_DOMAIN:https://mini-spread-dev-1250000000.cos.ap-guangzhou.myqcloud.com}
+  recommend:
+    history-ttl-hours: 1
+    recall:
+      strategies:
+        - name: popular
+          size: 20
 
 logging:
   level:

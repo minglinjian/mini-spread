@@ -89,7 +89,7 @@ job-service 内部:
 |------|------|------|-----------|
 | **用户服务** | 8081 | 用户登录、注册、新用户判断 | `t_user` |
 | **视频管理服务** | 8082 | 上传、下架、发布、修改、分页列表搜索、JWT 登录认证 | `t_video` |
-| **视频推荐服务** | 8083 | 推荐列表、热门视频、历史过滤、Redis 缓存读取 | — |
+| **视频推荐服务** | 8083 | 个性化推荐（召回只读 Redis + ID 补全读 MySQL）、下发历史过滤 | — |
 | **日志服务** | 8084 | 行为日志接收、异步写入（纯上报，不计数不统计） | `t_login_log`, `t_refresh_log`, `t_video_action_log` |
 | **定时任务服务** | 8085 | 定时聚合 t_video_action_log → 更新计数 → 写 Redis 热门 ZSet | — |
 
@@ -572,17 +572,46 @@ GET /api/video/recommend?userId=1&page=1&size=10
   }
 }
 ```
-逻辑：
-1. `SMEMBERS user:history:{userId}` 从 Redis 获取已下发视频 ID 集合
-2. `SELECT * FROM t_video WHERE id NOT IN (...) AND status = 1 ORDER BY play_count DESC LIMIT ?,?`
-3. `SADD user:history:{userId} {videoIds}` + `EXPIRE` 续期
-4. 路径转为完整 CDN URL 返回
 
-#### 10. 热门视频
+**两步流水线：**
+
 ```
-GET /api/video/popular?size=10
+步骤① 召回（只读 Redis，禁止读 MySQL）
+  a. SMEMBERS user:history:{userId}         → 已下发集合
+  b. 召回策略依次召回 → 合并去重            → 候选 video_id
+  c. 过滤已下发
+  d. 分页切片 (page, size)
+
+步骤② 补全（读 MySQL）
+  e. SELECT * FROM t_video WHERE status=1 AND id IN (切片ID)
+  f. Java 侧按召回顺序重排（SQL IN 不保序）
+  g. 拼 CDN URL → VideoVO 返回
+  h. 异步 SADD user:history:{userId} + EXPIRE（TTL 可配置，默认 1h）
 ```
-逻辑：读 Redis `ZREVRANGE video:popular` → 降级 MySQL `ORDER BY play_count DESC`
+
+**召回策略模块化**（可扩展）：
+
+```
+RecallStrategy 接口: name() + recall(size) — 只读 Redis
+  ├── PopularRecallStrategy — ZREVRANGE video:popular（job-service 每 5 分钟重建）
+  └── 未来策略: 实现接口 + 配置启用即可
+
+RecallManager — Spring 收集所有策略 Bean，按配置顺序执行合并去重
+```
+
+**配置（application.yml）：**
+
+```yaml
+mini-spread:
+  recommend:
+    history-ttl-hours: 1      # 下发历史 TTL（可配置）
+    recall:
+      strategies:
+        - name: popular        # 策略名 = RecallStrategy.name()
+          size: 20             # 该策略召回数量
+```
+
+> 已删除 `GET /api/video/popular` 接口。候选池由 `video:popular` ZSet 决定（job-service 写 top 100）。
 
 ---
 
@@ -846,18 +875,18 @@ JWT_SECRET=<JWT密钥>
 RecommendController
   GET /api/video/recommend
     → recommendService.getRecommend(userId, page, size)
-      → seenIds = VideoCache.getSeenVideoIds(userId) → Redis SMEMBERS
-      → videos = videoMapper.selectExcluding(seenIds, page, size)
-      → VideoCache.addSeenVideoIds(userId, videoIds) → Redis SADD + EXPIRE
-      → return videos → VideoVO 列表（拼接 CDN 域名）
-
-  GET /api/video/popular
-    → videoCache.getPopularVideos(size)
-      → try Redis ZREVRANGE video:popular
-      → catch → MySQL ORDER BY play_count DESC
+      步骤① 召回（只读 Redis）:
+        → recallManager.recall() → 召回策略合并去重（视频 ID）
+        → VideoCache.getSeenVideoIds(userId) → Redis SMEMBERS
+        → 过滤已下发 → 分页切片
+      步骤② 补全（读 MySQL）:
+        → videoMapper.selectByIdsIn(pageIds) → 按召回顺序重排
+        → 拼接 CDN 域名 → VideoVO
+        → 异步 VideoCache.addSeenVideoIds(userId, pageIds) → Redis SADD + EXPIRE(1h)
 ```
 
-> **定时聚合已拆分到 job-service (8085)。** 推荐服务只读 Redis，不写。计数最终一致性由 job-service 的 @Scheduled 保证。
+> **召回策略模块化**：`RecallStrategy` 接口（name + recall），当前实现 `PopularRecallStrategy`（读 `video:popular` ZSet），未来策略实现接口并在 `mini-spread.recommend.recall.strategies` 配置启用。召回禁止读 MySQL。
+> **定时聚合已拆分到 job-service (8085)。** `video:popular` ZSet 由 job-service 每 5 分钟重建（top 100，member=videoId，score=play_count）。已删除 `/api/video/popular` 接口。
 
 ### 4. 日志服务 (8084)
 

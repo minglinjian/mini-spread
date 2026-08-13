@@ -12,7 +12,6 @@ import java.util.Map;
  * 视频推荐接口
  *
  * GET /api/video/recommend — 个性化推荐视频流
- * GET /api/video/popular   — 热门视频
  */
 @RestController
 @RequestMapping("/api/video")
@@ -25,7 +24,7 @@ public class RecommendController {
      * 获取个性化推荐视频列表
      * GET /api/video/recommend?userId=1&page=1&size=10
      *
-     * 根据用户下发历史过滤，推荐未看过的视频
+     * 召回只读 Redis，按 ID 补全读 MySQL，过滤已下发历史
      */
     @GetMapping("/recommend")
     public ResponseEntity<Map<String, Object>> recommend(
@@ -38,22 +37,6 @@ public class RecommendController {
         Map<String, Object> result = new HashMap<>();
         result.put("code", 200);
         result.put("data", data);
-        return ResponseEntity.ok(result);
-    }
-
-    /**
-     * 获取热门视频
-     * GET /api/video/popular?size=10
-     *
-     * Redis ZSet 优先，降级 MySQL
-     */
-    @GetMapping("/popular")
-    public ResponseEntity<Map<String, Object>> popular(
-            @RequestParam(defaultValue = "10") int size) {
-
-        Map<String, Object> result = new HashMap<>();
-        result.put("code", 200);
-        result.put("data", recommendService.getPopular(size));
         return ResponseEntity.ok(result);
     }
 }

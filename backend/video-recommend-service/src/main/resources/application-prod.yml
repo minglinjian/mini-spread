@@ -30,6 +30,12 @@ mybatis-plus:
 
 mini-spread:
   cdn-domain: ${COS_CDN_DOMAIN}
+  recommend:
+    history-ttl-hours: 1
+    recall:
+      strategies:
+        - name: popular
+          size: 20
 
 logging:
   level:

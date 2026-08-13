@@ -4,6 +4,7 @@ import com.minispread.recommend.cache.VideoCache;
 import com.minispread.recommend.dto.VideoVO;
 import com.minispread.recommend.entity.Video;
 import com.minispread.recommend.mapper.VideoMapper;
+import com.minispread.recommend.recall.RecallManager;
 import com.minispread.recommend.service.RecommendService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,10 +18,9 @@ import java.util.stream.Collectors;
 /**
  * 视频推荐服务实现
  *
- * 核心逻辑:
- * 1. Redis SMEMBERS 获取已下发视频ID → 过滤
- * 2. MySQL 查询未看视频 → 按播放量排序分页
- * 3. Redis SADD 写入下发记录 + 续期 TTL
+ * 两步流水线:
+ * 步骤① 召回（只读 Redis）: 召回策略 → 合并去重 → 过滤下发历史 → 分页切片
+ * 步骤② 补全（读 MySQL）:   按 ID 查 t_video → 按召回顺序重排 → 拼 CDN URL
  */
 @Slf4j
 @Service
@@ -29,6 +29,7 @@ public class RecommendServiceImpl implements RecommendService {
 
     private final VideoMapper videoMapper;
     private final VideoCache videoCache;
+    private final RecallManager recallManager;
 
     @Value("${mini-spread.cdn-domain}")
     private String cdnDomain;
@@ -38,37 +39,50 @@ public class RecommendServiceImpl implements RecommendService {
      */
     @Override
     public Map<String, Object> getRecommend(Long userId, int page, int size) {
-        // 1. 从 Redis 获取用户已下发视频 ID
+        // ============ 步骤① 召回：只读 Redis ============
+        // 1. 召回策略获取候选 ID（去重保序）
+        List<Long> candidateIds = recallManager.recall();
+
+        // 2. 过滤已下发历史
         Set<Long> seenIds = videoCache.getSeenVideoIds(userId);
-        List<Long> seenList = seenIds.isEmpty() ? null : new ArrayList<>(seenIds);
+        List<Long> freshIds = candidateIds.stream()
+                .filter(id -> !seenIds.contains(id))
+                .collect(Collectors.toList());
 
-        // 2. 查询未看过且上架的视频，按播放量降序分页
+        // 3. 分页切片
         int offset = (page - 1) * size;
-        List<Video> videos = videoMapper.selectExcluding(seenList, offset, size);
-
-        // 3. 将本次返回的视频写入下发历史（异步）
-        if (!videos.isEmpty()) {
-            List<Long> videoIds = videos.stream()
-                    .map(Video::getId)
-                    .collect(Collectors.toList());
-            asyncAddHistory(userId, videoIds);
+        List<Long> pageIds;
+        if (freshIds.size() > offset) {
+            pageIds = new ArrayList<>(freshIds.subList(offset, Math.min(freshIds.size(), offset + size)));
+        } else {
+            pageIds = Collections.emptyList();
         }
 
-        // 4. 转换为 VO（拼接完整 URL）
-        List<VideoVO> voList = videos.stream()
+        // ============ 步骤② 补全：读 MySQL ============
+        // 4. 按 ID 查询视频信息，按召回顺序重排（SQL IN 不保序）
+        Map<Long, Video> videoMap = pageIds.isEmpty()
+                ? Collections.emptyMap()
+                : videoMapper.selectByIdsIn(pageIds).stream()
+                        .collect(Collectors.toMap(Video::getId, v -> v));
+        List<VideoVO> voList = pageIds.stream()
+                .map(videoMap::get)
+                .filter(Objects::nonNull)   // MySQL 中不存在/已下架的丢弃
                 .map(v -> VideoVO.from(v, cdnDomain))
                 .collect(Collectors.toList());
 
-        // 5. 判断是否还有更多（简单判断：返回数量等于请求数量则认为还有）
-        boolean hasMore = videos.size() == size;
+        // 5. 异步写入下发历史（TTL 可配置）
+        if (!pageIds.isEmpty()) {
+            asyncAddHistory(userId, pageIds);
+        }
 
+        boolean hasMore = freshIds.size() > offset + size;
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("list", voList);
         result.put("page", page);
         result.put("size", size);
         result.put("hasMore", hasMore);
 
-        log.info("推荐视频: userId={}, page={}, 返回 {} 条", userId, page, voList.size());
+        log.info("推荐视频: userId={}, page={}, 候选 {} 条, 返回 {} 条", userId, page, candidateIds.size(), voList.size());
         return result;
     }
 
@@ -78,16 +92,5 @@ public class RecommendServiceImpl implements RecommendService {
     @Async
     void asyncAddHistory(Long userId, List<Long> videoIds) {
         videoCache.addSeenVideoIds(userId, videoIds);
-    }
-
-    /**
-     * 获取热门视频
-     */
-    @Override
-    public List<VideoVO> getPopular(int size) {
-        List<Video> videos = videoCache.getPopularVideos(size);
-        return videos.stream()
-                .map(v -> VideoVO.from(v, cdnDomain))
-                .collect(Collectors.toList());
     }
 }
