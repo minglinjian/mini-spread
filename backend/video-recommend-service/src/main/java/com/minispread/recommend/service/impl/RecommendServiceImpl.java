@@ -49,14 +49,11 @@ public class RecommendServiceImpl implements RecommendService {
                 .filter(id -> !seenIds.contains(id))
                 .collect(Collectors.toList());
 
-        // 3. 分页切片
-        int offset = (page - 1) * size;
-        List<Long> pageIds;
-        if (freshIds.size() > offset) {
-            pageIds = new ArrayList<>(freshIds.subList(offset, Math.min(freshIds.size(), offset + size)));
-        } else {
-            pageIds = Collections.emptyList();
-        }
+        // 3. 取前 size 个（feed 语义: 已下发的靠历史去重，
+        //    不能按 page 偏移——历史过滤让 freshIds 每页缩短，偏移会错位）
+        List<Long> pageIds = freshIds.size() > size
+                ? new ArrayList<>(freshIds.subList(0, size))
+                : new ArrayList<>(freshIds);
 
         // ============ 步骤② 补全：读 MySQL ============
         // 4. 按 ID 查询视频信息，按召回顺序重排（SQL IN 不保序）
@@ -75,7 +72,7 @@ public class RecommendServiceImpl implements RecommendService {
             asyncAddHistory(userId, pageIds);
         }
 
-        boolean hasMore = freshIds.size() > offset + size;
+        boolean hasMore = freshIds.size() > size;
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("list", voList);
         result.put("page", page);

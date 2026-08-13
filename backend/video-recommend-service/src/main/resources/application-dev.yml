@@ -37,7 +37,7 @@ mini-spread:
     recall:
       strategies:
         - name: popular
-          size: 20
+          size: 100
 
 logging:
   level:
