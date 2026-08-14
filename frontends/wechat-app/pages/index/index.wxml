@@ -9,6 +9,12 @@
     <text>加载中...</text>
   </view>
 
+  <!-- 登录失败（等待登录超时后显示，提供重新登录入口） -->
+  <view wx:elif="{{loginFailed}}" class="empty">
+    <text>登录失败，请检查网络后重试</text>
+    <button class="retry-login-btn" bindtap="onRetryLogin">重新登录</button>
+  </view>
+
   <!-- 视频列表为空 -->
   <view wx:elif="{{videos.length === 0}}" class="empty">
     <text>暂无视频</text>
@@ -39,6 +45,11 @@
         video="{{item}}"
         userId="{{userId}}"
       />
+
+      <!-- 没有更多视频提示（仅最后一条且无更多时显示） -->
+      <view wx:if="{{index === videos.length - 1 && !hasMore}}" class="no-more-tip">
+        <text>没有更多视频了</text>
+      </view>
     </swiper-item>
   </swiper>
 

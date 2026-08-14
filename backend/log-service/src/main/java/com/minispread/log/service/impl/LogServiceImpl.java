@@ -37,7 +37,7 @@ public class LogServiceImpl implements LogService {
      */
     @Override
     @Async
-    public void process(Long userId, Long videoId, String action, String uuid, String ip) {
+    public void process(Long userId, Long videoId, String action, String visitorId, String ip) {
         if (action == null || action.isEmpty()) {
             log.warn("action 为空, 忽略");
             return;
@@ -46,22 +46,22 @@ public class LogServiceImpl implements LogService {
         switch (action) {
             case "login":
                 // 登录日志 — 与视频无关
-                loginLogMapper.insert(new LoginLog(userId, uuid, ip));
-                log.debug("登录日志已写入: userId={}, uuid={}, ip={}", userId, uuid, ip);
+                loginLogMapper.insert(new LoginLog(userId, visitorId, ip));
+                log.debug("登录日志已写入: userId={}, visitorId={}, ip={}", userId, visitorId, ip);
                 break;
 
             case "refresh":
                 // 下拉刷新日志 — 与视频无关
-                refreshLogMapper.insert(new RefreshLog(userId, uuid, ip));
-                log.debug("下拉日志已写入: userId={}, uuid={}, ip={}", userId, uuid, ip);
+                refreshLogMapper.insert(new RefreshLog(userId, visitorId, ip));
+                log.debug("下拉日志已写入: userId={}, visitorId={}, ip={}", userId, visitorId, ip);
                 break;
 
             default:
                 // 视频行为日志: exposure / play / like / share / fav / click
                 Long vid = (videoId != null && videoId > 0) ? videoId : 0L;
-                videoActionLogMapper.insert(new VideoActionLog(userId, vid, action, uuid, ip));
-                log.debug("视频行为日志已写入: userId={}, videoId={}, action={}, uuid={}, ip={}",
-                        userId, vid, action, uuid, ip);
+                videoActionLogMapper.insert(new VideoActionLog(userId, vid, action, visitorId, ip));
+                log.debug("视频行为日志已写入: userId={}, videoId={}, action={}, visitorId={}, ip={}",
+                        userId, vid, action, visitorId, ip);
                 break;
         }
     }

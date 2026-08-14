@@ -28,7 +28,7 @@ public class ActionRequest {
     private String action;
 
     /**
-     * 设备UUID（小程序端首次启动生成并持久化，标识设备）
+     * 访客ID（小程序端首次启动生成并持久化，BASE62 随机串）
      */
-    private String uuid;
+    private String visitorId;
 }

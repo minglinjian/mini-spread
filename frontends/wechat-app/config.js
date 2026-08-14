@@ -15,5 +15,11 @@ module.exports = {
   requestTimeout: 10000,
 
   // 登录失败自动重试次数（每次重试前重新 wx.login 获取新 code）
-  loginRetryCount: 2
+  loginRetryCount: 2,
+
+  // 推荐接口每页请求条数（feed 流分页 size）
+  feedSize: 4,
+
+  // 访客ID长度（BASE62 字符数，12 位 ≈ 71bit 熵）
+  visitorIdLength: 12
 }

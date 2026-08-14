@@ -8,11 +8,11 @@
  *   api.call('POST', '/api/log/action', {userId, videoId, action})
  */
 const config = require('../config')
-const uuid = require('./uuid')
+const visitor = require('./visitor')
 
 /**
  * 通用请求方法
- * 自动携带设备 UUID: GET 拼到 URL 参数，POST 放进 body
+ * 自动携带访客ID: GET 拼到 URL 参数，POST 放进 body
  * @param {string} method  HTTP 方法: GET | POST | PUT
  * @param {string} path    接口路径（含 /api/ 前缀）
  * @param {object} data    请求参数
@@ -20,16 +20,16 @@ const uuid = require('./uuid')
  */
 function call(method, path, data) {
   return new Promise((resolve, reject) => {
-    const deviceUuid = uuid.getUuid()
+    const visitorId = visitor.getVisitorId()
 
     let url = config.baseUrl + path
     let body = data
 
-    if (deviceUuid) {
+    if (visitorId) {
       if (method === 'GET') {
-        url += (path.indexOf('?') >= 0 ? '&' : '?') + 'uuid=' + deviceUuid
+        url += (path.indexOf('?') >= 0 ? '&' : '?') + 'visitorId=' + visitorId
       } else {
-        body = Object.assign({}, data, { uuid: deviceUuid })
+        body = Object.assign({}, data, { visitorId: visitorId })
       }
     }
 

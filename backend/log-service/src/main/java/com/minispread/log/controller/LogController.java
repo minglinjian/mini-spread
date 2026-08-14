@@ -45,7 +45,7 @@ public class LogController {
 
         // 异步写入，立即返回
         logService.process(request.getUserId(), request.getVideoId(), request.getAction(),
-                request.getUuid(), ip);
+                request.getVisitorId(), ip);
 
         Map<String, Object> result = new HashMap<>();
         result.put("code", 200);

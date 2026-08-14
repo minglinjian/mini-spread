@@ -354,7 +354,7 @@ CSV: 标题,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
 |------|------|------|
 | id | BIGINT PK | 自增主键 |
 | user_id | BIGINT | 用户 |
-| uuid | VARCHAR(64) | 设备UUID（小程序端首次启动生成并持久化） |
+| visitor_id | VARCHAR(64) | 访客ID（小程序端首次启动生成并持久化，BASE62 随机串，长度可配） |
 | ip | VARCHAR(64) | 客户端IP（服务端从请求头解析） |
 | created_at | DATETIME | 登录时间 |
 
@@ -366,7 +366,7 @@ CSV: 标题,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
 |------|------|------|
 | id | BIGINT PK | 自增主键 |
 | user_id | BIGINT | 用户 |
-| uuid | VARCHAR(64) | 设备UUID |
+| visitor_id | VARCHAR(64) | 访客ID |
 | ip | VARCHAR(64) | 客户端IP |
 | created_at | DATETIME | 下拉时间 |
 
@@ -380,7 +380,7 @@ CSV: 标题,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
 | user_id | BIGINT | 用户 |
 | video_id | BIGINT | 视频 |
 | action | VARCHAR(32) | exposure / play / like / share / fav / click |
-| uuid | VARCHAR(64) | 设备UUID |
+| visitor_id | VARCHAR(64) | 访客ID |
 | ip | VARCHAR(64) | 客户端IP |
 | created_at | DATETIME | 上报时间 |
 
@@ -396,7 +396,7 @@ CSV: 标题,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
 ```
 POST /api/user/login
 ```
-请求：`{ "code": "wx_login_code" }`（wx.login 的临时凭证，一次性、5 分钟有效；api.js 会自动附带 uuid 字段，服务端忽略）
+请求：`{ "code": "wx_login_code" }`（wx.login 的临时凭证，一次性、5 分钟有效；api.js 会自动附带 visitorId 字段，服务端忽略）
 
 成功响应：
 ```json
@@ -569,7 +569,7 @@ POST /api/admin/video/{id}/offline
 
 #### 9. 获取推荐视频列表（核心接口）
 ```
-GET /api/video/recommend?userId=1&page=1&size=10
+GET /api/video/recommend?userId=1&page=1&size=4
 ```
 响应：
 ```json
@@ -643,7 +643,7 @@ POST /api/log/action
   "userId": 1,
   "videoId": 1,
   "action": "play",
-  "uuid": "设备UUID（小程序端首次启动生成并持久化）"
+  "visitorId": "访客ID（小程序端首次启动生成并持久化，BASE62 随机串）"
 }
 ```
 响应：`{ "code": 200 }`
@@ -654,7 +654,7 @@ POST /api/log/action
   - `refresh` → 写入 `t_refresh_log`
   - 其余 → 写入 `t_video_action_log`（含 videoId）
 - 服务端解析客户端真实 IP：`X-Forwarded-For` 首个地址 → `X-Real-IP` → `remoteAddr`（nginx 已配置透传）
-- `uuid`、`ip` 随日志写入三张表
+- `visitorId`、`ip` 随日志写入三张表
 - `@Async` 异步写入。**仅写日志，不做任何计数或统计。**
 
 ---
@@ -1043,28 +1043,31 @@ module.exports = {
 }
 ```
 
-### utils/uuid.js（设备 UUID）
+### utils/visitor.js（访客ID）
 
 ```js
-// 首次启动生成设备 UUID 并持久化到 Storage（先判断已有，没有再生成）
-// ensureUuid(): 有则返回，无则生成 v4 风格 UUID 并 setStorageSync('deviceUuid')
-// getUuid():    读取已存储的 UUID
+// 首次启动生成访客ID并持久化到 Storage（先判断已有，没有再生成）
+// 字符集: BASE62（0-9A-Za-z），长度由 config.visitorIdLength 配置（默认 12）
+// 随机源: wx.getRandomValues（加密安全，基础库 2.20.1+），失败降级 Math.random 兜底
+// 拒绝采样消除模偏差（字节 ≥248 丢弃）
+// ensureVisitorId(): 已有直接返回，无则生成并 setStorageSync('visitorId')（Promise 异步）
+// getVisitorId():    读取已存储的访客ID
 ```
 
 ### utils/api.js
 
 ```js
 // 统一 call(method, path, data)
-// - 自动携带设备 UUID: GET 拼 URL 参数，POST 进 body（调用方零改动）
+// - 自动携带访客ID: GET 拼 URL 参数，POST 进 body（调用方零改动）
 // - wx.request 带 timeout（config.requestTimeout）
 function call(method, path, data) {
   return new Promise((resolve, reject) => {
-    const deviceUuid = uuid.getUuid()
+    const visitorId = visitor.getVisitorId()
     let url = config.baseUrl + path
     let body = data
-    if (deviceUuid) {
-      if (method === 'GET') url += (path.indexOf('?') >= 0 ? '&' : '?') + 'uuid=' + deviceUuid
-      else body = Object.assign({}, data, { uuid: deviceUuid })
+    if (visitorId) {
+      if (method === 'GET') url += (path.indexOf('?') >= 0 ? '&' : '?') + 'visitorId=' + visitorId
+      else body = Object.assign({}, data, { visitorId: visitorId })
     }
     wx.request({ url, method, data: method === 'GET' ? undefined : body, timeout: ... })
   })
@@ -1075,13 +1078,15 @@ function call(method, path, data) {
 
 ```js
 onLaunch:
-  1. uuid.ensureUuid()                        // 确保设备 UUID 存在（含缓存 userId 的冷启动路径）
+  1. visitor.ensureVisitorId()                // 确保访客ID存在（异步完成后继续启动流程，
+                                              //   保证所有请求发出前 visitorId 已就绪）
   2. 查缓存 userId → 命中则直接恢复（跳过登录，不产生登录日志）
   3. 未命中 → startLogin():
        wx.login → code → POST /api/user/login
        成功: 存 userId + reporter.report(userId, null, 'login')   // 写 t_login_log
        失败: 按 loginRetryCount 重试（每次重试前重新 wx.login 取新 code，code 一次性）
              重试耗尽 → toast 提示
+  4. 登录失败可用性: 首页显示"重新登录"按钮 + 下拉刷新触发重新登录（retryLogin）
 ```
 
 ### utils/reporter.js
@@ -1089,7 +1094,7 @@ onLaunch:
 ```js
 function report(userId, videoId, action) {
   // login/refresh 与视频无关，videoId 传 null
-  // uuid 由 api.js 自动携带，无需手动传
+  // visitorId 由 api.js 自动携带，无需手动传
   api.call('POST', '/api/log/action', { userId, videoId: videoId || 0, action })
 }
 ```
@@ -1107,7 +1112,7 @@ function report(userId, videoId, action) {
 | 操作 | 调用 |
 |------|------|
 | 登录 | `api.call('POST', '/api/user/login', {code})` + `reporter.report(userId, null, 'login')` |
-| 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...')`（api.js 自动附 uuid，后端占位未使用） |
+| 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...')`（api.js 自动附 visitorId，后端占位未使用） |
 | 滑动曝光 | `reporter.report(userId, videoId, 'exposure')` |
 | 下拉刷新 | `reporter.report(userId, null, 'refresh')` |
 | 点赞/收藏/分享/播放 | `reporter.report(userId, videoId, action)` |
@@ -1118,24 +1123,24 @@ function report(userId, videoId, action) {
 
 ```
 1. 小程序启动
-   ensureUuid（首次启动生成设备 UUID 并持久化到 Storage）
+   ensureVisitorId（首次启动生成访客ID并持久化到 Storage，BASE62 随机串）
    wx.login → 用户服务 :8081 POST /api/user/login
      → 服务端调 jscode2session → 真实 openId
      → 新用户 INSERT t_user → 返回 userId + isNew
-     → 上报 login 日志（t_login_log，含 uuid/ip）
+     → 上报 login 日志（t_login_log，含 visitor_id/ip）
 
 2. 进入首页
-   视频推荐服务 :8083 GET /api/video/recommend（api.js 自动附 uuid，后端占位未使用）
+   视频推荐服务 :8083 GET /api/video/recommend（api.js 自动附 visitorId，后端占位未使用）
      → Redis SMEMBERS user:history:{userId} → 已下发视频ID
      → SELECT t_video WHERE id NOT IN (...) AND status=1
      → Redis SADD user:history:{userId} + EXPIRE 24h
      → 返回列表（视频/封面 URL 指向 CDN）
 
 3. 用户行为上报
-   日志服务 :8084 POST /api/log/action（携带 uuid；服务端解析客户端真实 IP）
-     → action="login"  → INSERT t_login_log（uuid, ip）
-     → action="refresh" → INSERT t_refresh_log（uuid, ip）
-     → 其他(action+videoId) → INSERT t_video_action_log（uuid, ip）
+   日志服务 :8084 POST /api/log/action（携带 visitorId；服务端解析客户端真实 IP）
+     → action="login"  → INSERT t_login_log（visitor_id, ip）
+     → action="refresh" → INSERT t_refresh_log（visitor_id, ip）
+     → 其他(action+videoId) → INSERT t_video_action_log（visitor_id, ip）
 
 4. 管理员登录
    管理后台 → :8082 POST /api/admin/login → 返回 JWT token

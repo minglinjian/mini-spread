@@ -11,7 +11,7 @@
 const config = require('./config')
 const api = require('./utils/api')
 const reporter = require('./utils/reporter')
-const uuid = require('./utils/uuid')
+const visitor = require('./utils/visitor')
 
 App({
   globalData: {
@@ -20,9 +20,21 @@ App({
   },
 
   onLaunch() {
-    // 确保设备 UUID 存在（首次生成，之后复用），后端日志用其标识设备
-    uuid.ensureUuid()
+    // 确保访客ID存在（首次生成，之后复用）。
+    // getRandomValues 是异步 API，就绪后再继续启动流程，
+    // 保证所有请求发出前 visitorId 已准备好。
+    visitor.ensureVisitorId()
+      .then(() => this.afterVisitorReady())
+      .catch(err => {
+        console.error('访客ID生成失败:', err)
+        this.afterVisitorReady()  // 生成失败不阻塞启动，请求暂不带 visitorId
+      })
+  },
 
+  /**
+   * 访客ID就绪后的启动流程: 恢复缓存 userId 或走登录
+   */
+  afterVisitorReady() {
     // 先从本地缓存获取 userId（避免重复登录）
     const cachedUserId = wx.getStorageSync('userId')
     if (cachedUserId) {
@@ -56,6 +68,14 @@ App({
         this.handleLoginFail(left)
       }
     })
+  },
+
+  /**
+   * 手动重试登录
+   * 登录失败后由页面提供"重新登录"入口调用（重新 wx.login 取新 code）
+   */
+  retryLogin() {
+    this.startLogin()
   },
 
   /**

@@ -31,6 +31,29 @@
   font-size: 28rpx;
 }
 
+/* 空态/登录失败态 — 纵向排列（文字 + 按钮） */
+.empty {
+  flex-direction: column;
+}
+
+/* 重新登录按钮 */
+.retry-login-btn {
+  margin-top: 30rpx;
+  padding: 0 48rpx;
+  height: 72rpx;
+  line-height: 72rpx;
+  font-size: 26rpx;
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.15);
+  border: 2rpx solid #ffffff;
+  border-radius: 36rpx;
+}
+
+/* 去掉 button 默认边框 */
+.retry-login-btn::after {
+  border: none;
+}
+
 /* 底部加载提示 */
 .loading-more {
   position: absolute;
@@ -41,4 +64,21 @@
   color: #999999;
   font-size: 24rpx;
   z-index: 100;
+}
+
+/* 没有更多视频提示（最后一条视频上显示的圆角标签） */
+.no-more-tip {
+  position: absolute;
+  top: 58%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 12rpx 32rpx;
+  background-color: rgba(0, 0, 0, 0.45);
+  border-radius: 32rpx;
+  z-index: 20;
+}
+
+.no-more-tip text {
+  color: #ffffff;
+  font-size: 24rpx;
 }

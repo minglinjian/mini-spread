@@ -31,9 +31,9 @@ public class VideoActionLog {
     private String action;
 
     /**
-     * 设备UUID（小程序端首次启动生成并持久化）
+     * 访客ID（小程序端首次启动生成并持久化，BASE62 随机串）
      */
-    private String uuid;
+    private String visitorId;
 
     /**
      * 客户端IP（服务端从请求头解析）
@@ -42,11 +42,11 @@ public class VideoActionLog {
 
     private LocalDateTime createdAt;
 
-    public VideoActionLog(Long userId, Long videoId, String action, String uuid, String ip) {
+    public VideoActionLog(Long userId, Long videoId, String action, String visitorId, String ip) {
         this.userId = userId;
         this.videoId = videoId;
         this.action = action;
-        this.uuid = uuid;
+        this.visitorId = visitorId;
         this.ip = ip;
     }
 }

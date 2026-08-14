@@ -23,9 +23,9 @@ public class LoginLog {
     private Long userId;
 
     /**
-     * 设备UUID（小程序端首次启动生成并持久化）
+     * 访客ID（小程序端首次启动生成并持久化，BASE62 随机串）
      */
-    private String uuid;
+    private String visitorId;
 
     /**
      * 客户端IP（服务端从请求头解析）
@@ -34,9 +34,9 @@ public class LoginLog {
 
     private LocalDateTime createdAt;
 
-    public LoginLog(Long userId, String uuid, String ip) {
+    public LoginLog(Long userId, String visitorId, String ip) {
         this.userId = userId;
-        this.uuid = uuid;
+        this.visitorId = visitorId;
         this.ip = ip;
     }
 }
