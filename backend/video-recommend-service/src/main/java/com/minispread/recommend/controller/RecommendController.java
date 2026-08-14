@@ -25,10 +25,11 @@ public class RecommendController {
      * GET /api/video/recommend?userId=1&page=1&size=4&visitorId=xxx
      *
      * 召回只读 Redis，按 ID 补全读 MySQL，过滤曝光/下发去重数据（user/visitor 双维度）
+     * userId 可为空（visitorId 模式）: 未登录访客仅靠 visitorId 去重
      */
     @GetMapping("/recommend")
     public ResponseEntity<Map<String, Object>> recommend(
-            @RequestParam Long userId,
+            @RequestParam(required = false) Long userId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "4") int size,
             // 访客ID（可为空）: 参与曝光/下发去重数据的合并过滤

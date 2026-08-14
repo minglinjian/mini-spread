@@ -668,6 +668,9 @@ POST /api/log/action
 ```
 响应：`{ "code": 200 }`
 
+- `userId` 未登录为 null（visitorId 模式），行为日志仍全部上报
+- `visitorId` 生成失败时为空串，日志仅靠 IP 标识
+
 逻辑：
 - 根据 action 分流：
   - `login` → 写入 `t_login_log`
@@ -1059,6 +1062,9 @@ module.exports = {
   // 登录失败自动重试次数（每次重试前重新 wx.login 取新 code）
   loginRetryCount: 2,
 
+  // userId 轮询间隔（毫秒）— 快速获取失败后，前台每 30s 单次尝试获取
+  pollIntervalMs: 30000,
+
   // 推荐接口每页请求条数（feed 流分页 size）
   feedSize: 4,
 
@@ -1072,10 +1078,11 @@ module.exports = {
 ```js
 // 首次启动生成访客ID并持久化到 Storage（先判断已有，没有再生成）
 // 字符集: BASE62（0-9A-Za-z），长度由 config.visitorIdLength 配置（默认 12）
-// 随机源: wx.getRandomValues（加密安全，基础库 2.20.1+），失败降级 Math.random 兜底
+// 随机源: 仅 wx.getRandomValues（加密安全，基础库 2.20.1+），无 Math.random 兜底
 // 拒绝采样消除模偏差（字节 ≥248 丢弃）
-// ensureVisitorId(): 已有直接返回，无则生成并 setStorageSync('visitorId')（Promise 异步）
-// getVisitorId():    读取已存储的访客ID
+// ensureVisitorId(): 已有直接返回，无则生成并 setStorageSync('visitorId')
+//   （Promise 永不 reject；生成失败/API 不存在 → resolve ''，visitorId 保持为空，业务不受影响）
+// getVisitorId():    读取已存储的访客ID（同步）
 ```
 
 ### utils/api.js
@@ -1101,16 +1108,32 @@ function call(method, path, data) {
 ### app.js（启动 + 登录流程）
 
 ```js
-onLaunch:
-  1. visitor.ensureVisitorId()                // 确保访客ID存在（异步完成后继续启动流程，
-                                              //   保证所有请求发出前 visitorId 已就绪）
-  2. 查缓存 userId → 命中则直接恢复（跳过登录，不产生登录日志）
-  3. 未命中 → startLogin():
+onLaunch (async):
+  1. await visitor.ensureVisitorId()          // 顺序等待访客ID就绪；生成失败 → visitorId 为空，继续启动
+  2. 查缓存 userId → 命中则直接恢复（跳过登录，不产生登录日志）→ 终态
+  3. 未命中 → 快速获取链路（单飞）:
+       attemptLogin(): 在途请求复用同一个 Promise，不并发
        wx.login → code → POST /api/user/login
-       成功: 存 userId + reporter.report(userId, null, 'login')   // 写 t_login_log
-       失败: 按 loginRetryCount 重试（每次重试前重新 wx.login 取新 code，code 一次性）
-             重试耗尽 → toast 提示
-  4. 登录失败可用性: 首页显示"重新登录"按钮 + 下拉刷新触发重新登录（retryLogin）
+       成功: 存 globalData + Storage + reporter.report(userId, null, 'login')  // 写 t_login_log
+       失败: 同步重试，最多 1 + loginRetryCount(2) = 3 次（code 一次性，每次重试重新 wx.login）
+             3 次耗尽 → 有 visitorId: 静默进入 visitorId 模式 + ensurePolling()
+                        两者皆无: blockForLogin() 拦截（不启动轮询），页面提示"重新登录"
+
+userId 状态机（3 态 + 拦截分支）:
+  USER_ID_EXISTS — 终态: 已获取 userId，永久停止轮询
+  ANONYMOUS      — visitorId 模式: userId=null，正常刷视频（推荐仅靠 visitorId 去重）
+  POLLING        — 前台每 pollIntervalMs(30s) 单次 attemptLogin()，失败不再内部重试
+  LOGIN_BLOCKED  — 拦截态: userId 与 visitorId 皆无 → 不轮询，页面提示"重新登录"
+
+生命周期（App.onHide / App.onShow）:
+  onHide: 清轮询定时器（视频业务不受影响，不再请求 userId）
+  onShow: 有 userId → 不动；无 userId → 立即 attemptLogin() 一次（补偿，不等 30s 定时器）
+          失败 → 有 visitorId 则 ensurePolling()；两者皆无则 blockForLogin() 拦截
+          （ensurePolling 幂等: 已有定时器则不动，与"3 次耗尽后启动"谁先执行都只留一个）
+
+拦截态"重新登录"（retryLogin）: 先重试 visitor.ensureVisitorId()（可能瞬时失败），再走快速链路
+  成功 → saveUserId 解锁；失败但 visitorId 恢复 → 回落 visitorId 模式 + 轮询；仍皆无 → 保持拦截
+  拦截通过 app._notifyPage 通知首页（onLoginBlocked/onLoginReady），连点按钮由单飞去重，不放大请求
 ```
 
 ### utils/reporter.js
@@ -1118,6 +1141,7 @@ onLaunch:
 ```js
 function report(userId, videoId, action) {
   // login/refresh 与视频无关，videoId 传 null
+  // userId 可为空（visitorId 模式），所有行为均上报，不做拦截
   // visitorId 由 api.js 自动携带，无需手动传
   api.call('POST', '/api/log/action', { userId, videoId: videoId || 0, action })
 }
@@ -1127,7 +1151,7 @@ function report(userId, videoId, action) {
 
 | 文件 | 职责 |
 |------|------|
-| `pages/index` | swiper 纵向视频流，下拉刷新，触底加载，切换时上报曝光 |
+| `pages/index` | swiper 纵向视频流，下拉刷新，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId —— 迟到登录不打扰当前列表，加载更多/下拉刷新自然带上；userId 与 visitorId 皆无时展示"重新登录"拦截视图（app 通知进入/解锁） |
 | `components/video-card` | 播放/暂停切换（抖音式：暂停居中 ▶、点画面暂停）、封面、拖拽进度条 + 时间显示（seek）、标题两行省略 + 底部渐变遮罩 |
 | `components/action-bar` | 点赞/收藏/分享 按钮 + 上报 |
 
@@ -1135,11 +1159,11 @@ function report(userId, videoId, action) {
 
 | 操作 | 调用 |
 |------|------|
-| 登录 | `api.call('POST', '/api/user/login', {code})` + `reporter.report(userId, null, 'login')` |
-| 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...')`（api.js 自动附 visitorId，参与曝光/下发去重合并过滤） |
-| 滑动曝光 | `reporter.report(userId, videoId, 'exposure')`（log-service 实时写 Redis 曝光 ZSet） |
+| 登录 | `api.call('POST', '/api/user/login', {code})` + `reporter.report(userId, null, 'login')`（快速链路 3 次 / 30s 轮询 / onShow 补偿 / 拦截态"重新登录"统一走单飞 attemptLogin） |
+| 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...&page=...&size=...')`（无 userId 不传该参数；api.js 自动附 visitorId，参与曝光/下发去重合并过滤） |
+| 滑动曝光 | `reporter.report(userId, videoId, 'exposure')`（log-service 实时写 Redis 曝光 ZSet；visitorId 模式 userId 为空仍上报） |
 | 下拉刷新 | `reporter.report(userId, null, 'refresh')` |
-| 点赞/收藏/分享/播放 | `reporter.report(userId, videoId, action)` |
+| 点赞/收藏/分享/播放 | `reporter.report(userId, videoId, action)`（visitorId 模式 userId 为空仍上报） |
 
 ---
 
@@ -1147,11 +1171,13 @@ function report(userId, videoId, action) {
 
 ```
 1. 小程序启动
-   ensureVisitorId（首次启动生成访客ID并持久化到 Storage，BASE62 随机串）
-   wx.login → 用户服务 :8081 POST /api/user/login
-     → 服务端调 jscode2session → 真实 openId
-     → 新用户 INSERT t_user → 返回 userId + isNew
-     → 上报 login 日志（t_login_log，含 visitor_id/ip）
+   await ensureVisitorId（首次启动生成访客ID并持久化到 Storage，BASE62 随机串；生成失败则 visitorId 为空）
+   userId 获取状态机（详见「微信小程序前端设计」章节）:
+     快速链路 ≤3 次 wx.login → 用户服务 :8081 POST /api/user/login
+       → 服务端调 jscode2session → 真实 openId
+       → 新用户 INSERT t_user → 返回 userId + isNew
+       → 上报 login 日志（t_login_log，含 visitor_id/ip）
+     失败: 有 visitorId → 前台 30s 轮询重试；两者皆无 → 拦截态提示"重新登录"
 
 2. 进入首页
    视频推荐服务 :8083 GET /api/video/recommend（api.js 自动附 visitorId）

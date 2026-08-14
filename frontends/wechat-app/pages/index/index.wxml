@@ -9,9 +9,9 @@
     <text>加载中...</text>
   </view>
 
-  <!-- 登录失败（等待登录超时后显示，提供重新登录入口） -->
-  <view wx:elif="{{loginFailed}}" class="empty">
-    <text>登录失败，请检查网络后重试</text>
+  <!-- 无身份拦截（userId 和 visitorId 都没有，重新登录前不进入视频流） -->
+  <view wx:elif="{{loginBlocked}}" class="empty">
+    <text>登录异常，请重新登录</text>
     <button class="retry-login-btn" bindtap="onRetryLogin">重新登录</button>
   </view>
 

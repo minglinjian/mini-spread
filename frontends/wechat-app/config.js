@@ -17,6 +17,9 @@ module.exports = {
   // 登录失败自动重试次数（每次重试前重新 wx.login 获取新 code）
   loginRetryCount: 2,
 
+  // userId 轮询间隔（毫秒）— 快速获取失败后，前台每 30s 单次尝试获取
+  pollIntervalMs: 30000,
+
   // 推荐接口每页请求条数（feed 流分页 size）
   feedSize: 4,
 

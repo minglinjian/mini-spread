@@ -7,6 +7,10 @@
  * - 触底加载更多
  * - 滑动曝光上报
  * - 播放/点击事件上报
+ *
+ * userId 获取由 app.js 状态机负责（快速获取 → 30s 轮询 → onShow 补偿），
+ * 页面不参与: 无 userId 也加载推荐（仅 visitorId 去重），
+ * 每次加载实时读最新 userId，迟到登录不打扰当前列表。
  */
 const api = require('../../utils/api')
 const reporter = require('../../utils/reporter')
@@ -31,59 +35,56 @@ Page({
     loading: true,
     loadingMore: false,
 
-    /** 登录失败状态（等待登录超时后置 true，显示重试入口） */
-    loginFailed: false,
+    /** 无身份拦截态（userId 与 visitorId 皆无时由 app 通知进入） */
+    loginBlocked: false,
 
-    /** 用户ID（从全局获取） */
+    /** 用户ID（每次加载时实时同步，visitorId 模式下为 null） */
     userId: null
   },
 
   onLoad() {
-    // 获取 userId
-    const app = getApp()
-    const userId = app.globalData.userId || wx.getStorageSync('userId')
+    // 无 userId 也加载（visitorId 模式），userId 获取交给 app.js 状态机
+    this.loadVideos()
+  },
 
-    if (userId) {
-      this.setData({ userId })
+  /**
+   * app 通知: 进入无身份拦截态（userId 与 visitorId 都没有）
+   */
+  onLoginBlocked() {
+    this.setData({ loginBlocked: true })
+  },
+
+  /**
+   * app 通知: 登录成功或回落 visitorId 模式，解锁拦截态
+   */
+  onLoginReady() {
+    this.setData({ loginBlocked: false })
+    if (!this.data.videos.length) {
       this.loadVideos()
-    } else {
-      // 等待登录完成后再加载
-      this.waitForLogin()
     }
   },
 
   /**
-   * 等待登录完成
-   * 因为 wx.login 是异步的，可能需要等 onLaunch 完成
-   * 登录带重试（最坏 3 次请求 × 10s 超时），等待上限 30s
-   * 超时后进入登录失败状态，展示"重新登录"入口
+   * 拦截态点击"重新登录" — 交给 app 重试（重试 visitorId 生成 + 快速链路）
    */
-  waitForLogin() {
-    const app = getApp()
-    let retries = 0
-    const timer = setInterval(() => {
-      const userId = app.globalData.userId || wx.getStorageSync('userId')
-      if (userId) {
-        clearInterval(timer)
-        this.setData({ userId, loginFailed: false })
-        this.loadVideos()
-      }
-      if (++retries > 60) {
-        clearInterval(timer)
-        console.error('登录超时')
-        this.setData({ loading: false, loginFailed: true })
-      }
-    }, 500)
+  onRetryLogin() {
+    getApp().retryLogin()
   },
 
   /**
-   * 点击"重新登录" — 触发 app 重新走登录流程并继续等待
+   * 拼推荐接口 URL: 实时读最新 userId（迟到登录后加载更多/刷新自然带上）
+   * 无 userId 不传该参数，仅靠 visitorId 去重
    */
-  onRetryLogin() {
-    this.setData({ loading: true, loginFailed: false })
+  buildRecommendUrl(page) {
+    const app = getApp()
+    const userId = app.globalData.userId || wx.getStorageSync('userId')
+    this.setData({ userId })
 
-    getApp().retryLogin()
-    this.waitForLogin()
+    let url = '/api/video/recommend?page=' + page + '&size=' + this.data.size
+    if (userId) {
+      url += '&userId=' + userId
+    }
+    return url
   },
 
   /**
@@ -91,13 +92,10 @@ Page({
    * GET /api/video/recommend
    */
   loadVideos() {
-    const { userId, page, size } = this.data
+    const page = this.data.page
+    const url = this.buildRecommendUrl(page)
 
-    if (!userId) return
-
-    api.call('GET',
-      '/api/video/recommend?userId=' + userId + '&page=' + page + '&size=' + size
-    ).then(data => {
+    api.call('GET', url).then(data => {
       const newVideos = data.list || []
       const isFirstPage = page === 1
 
@@ -191,14 +189,10 @@ Page({
   /**
    * 下拉刷新
    * 重置到第一页，重新加载
-   * 未登录（登录失败状态）时，下拉刷新改为重新登录
    */
   onPullDownRefresh() {
-    if (!this.data.userId) {
-      wx.stopPullDownRefresh()
-      this.onRetryLogin()
-      return
-    }
+    // 先同步最新 userId（迟到登录后刷新自然带上）
+    const url = this.buildRecommendUrl(1)
 
     // 上报下拉刷新
     reporter.report(this.data.userId, null, 'refresh')
@@ -214,9 +208,7 @@ Page({
     this._noMoreToastShown = false
 
     // 加载完成后停止刷新动画
-    api.call('GET',
-      '/api/video/recommend?userId=' + this.data.userId + '&page=1&size=' + this.data.size
-    ).then(data => {
+    api.call('GET', url).then(data => {
       const newVideos = data.list || []
 
       this.setData({

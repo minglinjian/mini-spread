@@ -31,12 +31,12 @@
   font-size: 28rpx;
 }
 
-/* 空态/登录失败态 — 纵向排列（文字 + 按钮） */
+/* 空态/拦截态 — 纵向排列（文字 + 按钮） */
 .empty {
   flex-direction: column;
 }
 
-/* 重新登录按钮 */
+/* 重新登录按钮（无身份拦截态） */
 .retry-login-btn {
   margin-top: 30rpx;
   padding: 0 48rpx;

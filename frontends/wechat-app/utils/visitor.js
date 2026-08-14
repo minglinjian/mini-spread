@@ -3,7 +3,8 @@
  *
  * 小程序端唯一访客标识:
  * - BASE62 字符集（0-9A-Za-z），长度由 config.visitorIdLength 配置（默认 12）
- * - 随机源优先 wx.getRandomValues（加密安全，基础库 2.20.1+），失败降级 Math.random
+ * - 随机源仅 wx.getRandomValues（加密安全，基础库 2.20.1+），无 Math.random 兜底:
+ *   生成失败（API 不存在/回调 fail/异常）→ visitorId 保持为空，业务不受影响
  * - 首次启动生成并存储到本地 Storage（先判断已有，没有再生成）
  * - 所有后端请求由 api.js 自动携带: GET 拼 URL 参数，POST 进 body
  */
@@ -20,31 +21,24 @@ function getVisitorId() {
 }
 
 /**
- * 确保访客ID存在: 已有直接返回，没有则生成并存储
- * @returns {Promise<string>} 访客ID
+ * 确保访客ID存在: 已有直接返回；没有则用 wx.getRandomValues 生成并存储
+ * 永不 reject: 生成失败/API 不存在 → resolve ''（visitorId 保持为空）
+ * @returns {Promise<string>} 访客ID（失败为空串）
  */
 function ensureVisitorId() {
   const existing = getVisitorId()
   if (existing) return Promise.resolve(existing)
 
   const length = config.visitorIdLength || 12
+  const getRandomValues = typeof wx.getRandomValues === 'function' ? wx.getRandomValues : null
 
-  return generate(length).then(id => {
-    wx.setStorageSync(STORAGE_KEY, id)
-    // 清理旧版 deviceUuid key（v4 UUID 时代遗留）
-    wx.removeStorageSync('deviceUuid')
-    console.log('生成访客ID:', id)
-    return id
-  })
-}
+  if (!getRandomValues) {
+    console.warn('wx.getRandomValues 不可用（基础库 < 2.20.1），visitorId 保持为空')
+    return Promise.resolve('')
+  }
 
-/**
- * 生成 BASE62 随机串
- * 优先 wx.getRandomValues（加密安全随机源），失败降级 Math.random
- */
-function generate(length) {
   return new Promise((resolve) => {
-    wx.getRandomValues({
+    getRandomValues({
       // 申请 2 倍长度字节: 拒绝采样会丢弃 ≥248 的字节（约占 3%），2 倍余量充足
       length: length * 2,
       success: (res) => {
@@ -65,26 +59,21 @@ function generate(length) {
           }
         }
 
+        // 仍为空（理论上不可能）不落盘，保持空 visitorId
+        if (id) {
+          wx.setStorageSync(STORAGE_KEY, id)
+          // 清理旧版 deviceUuid key（v4 UUID 时代遗留）
+          wx.removeStorageSync('deviceUuid')
+          console.log('生成访客ID:', id)
+        }
         resolve(id)
       },
       fail: (err) => {
-        // 基础库过旧等异常场景: 降级 Math.random（非加密安全，仅兜底）
-        console.warn('wx.getRandomValues 失败，降级 Math.random:', err)
-        resolve(fallbackGenerate(length))
+        console.warn('visitorId 生成失败，保持为空:', err)
+        resolve('')
       }
     })
   })
-}
-
-/**
- * Math.random 兜底生成（非加密安全，仅在 getRandomValues 不可用时使用）
- */
-function fallbackGenerate(length) {
-  let id = ''
-  for (let i = 0; i < length; i++) {
-    id += BASE62[Math.floor(Math.random() * 62)]
-  }
-  return id
 }
 
 module.exports = { getVisitorId, ensureVisitorId }

@@ -16,18 +16,14 @@ const api = require('./api')
 
 /**
  * 上报用户行为日志
- * @param {number} userId  用户ID
+ * @param {number} userId  用户ID（visitorId 模式下可为空，仍上报）
  * @param {number} videoId 视频ID（login/refresh 时传 null 或 0）
  * @param {string} action  行为类型
  */
 function report(userId, videoId, action) {
-  if (!userId) {
-    console.warn('reporter: userId 为空，跳过上报')
-    return
-  }
-
+  // userId 可为空（visitorId 模式）: 所有行为均上报，visitorId 由 api.js 自动携带
   api.call('POST', '/api/log/action', {
-    userId: userId,
+    userId: userId || 0,
     videoId: videoId || 0,
     action: action
   }).catch(() => {
