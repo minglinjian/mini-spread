@@ -1129,11 +1129,11 @@ userId 状态机（3 态 + 拦截分支）:
   onHide: 清轮询定时器（视频业务不受影响，不再请求 userId）
   onShow: 有 userId → 不动；无 userId → 立即 attemptLogin() 一次（补偿，不等 30s 定时器）
           失败 → 有 visitorId 则 ensurePolling()；两者皆无则 blockForLogin() 拦截
-          （ensurePolling 幂等: 已有定时器则不动，与"3 次耗尽后启动"谁先执行都只留一个）
+          （ensurePolling 幂等: 已有定时器则不动）
 
-拦截态"重新登录"（retryLogin）: 先重试 visitor.ensureVisitorId()（可能瞬时失败），再走快速链路
+拦截态"重新登录"（retryLogin）: 先重试 visitorId 生成，再走快速链路
   成功 → saveUserId 解锁；失败但 visitorId 恢复 → 回落 visitorId 模式 + 轮询；仍皆无 → 保持拦截
-  拦截通过 app._notifyPage 通知首页（onLoginBlocked/onLoginReady），连点按钮由单飞去重，不放大请求
+  拦截态由 app 通知首页（onLoginBlocked / onLoginReady 回调）
 ```
 
 ### utils/reporter.js
@@ -1141,7 +1141,7 @@ userId 状态机（3 态 + 拦截分支）:
 ```js
 function report(userId, videoId, action) {
   // login/refresh 与视频无关，videoId 传 null
-  // userId 可为空（visitorId 模式），所有行为均上报，不做拦截
+  // userId 可为空（visitorId 模式），所有行为均上报
   // visitorId 由 api.js 自动携带，无需手动传
   api.call('POST', '/api/log/action', { userId, videoId: videoId || 0, action })
 }
@@ -1151,7 +1151,7 @@ function report(userId, videoId, action) {
 
 | 文件 | 职责 |
 |------|------|
-| `pages/index` | swiper 纵向视频流，下拉刷新，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId —— 迟到登录不打扰当前列表，加载更多/下拉刷新自然带上；userId 与 visitorId 皆无时展示"重新登录"拦截视图（app 通知进入/解锁） |
+| `pages/index` | swiper 纵向视频流，下拉刷新，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId（加载更多/下拉刷新自然带上）；userId 与 visitorId 皆无时展示"重新登录"拦截视图（app 通知进入/解锁） |
 | `components/video-card` | 播放/暂停切换（抖音式：暂停居中 ▶、点画面暂停）、封面、拖拽进度条 + 时间显示（seek）、标题两行省略 + 底部渐变遮罩 |
 | `components/action-bar` | 点赞/收藏/分享 按钮 + 上报 |
 
@@ -1159,7 +1159,7 @@ function report(userId, videoId, action) {
 
 | 操作 | 调用 |
 |------|------|
-| 登录 | `api.call('POST', '/api/user/login', {code})` + `reporter.report(userId, null, 'login')`（快速链路 3 次 / 30s 轮询 / onShow 补偿 / 拦截态"重新登录"统一走单飞 attemptLogin） |
+| 登录 | `api.call('POST', '/api/user/login', {code})` + `reporter.report(userId, null, 'login')`（获取链路见 app.js 状态机） |
 | 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...&page=...&size=...')`（无 userId 不传该参数；api.js 自动附 visitorId，参与曝光/下发去重合并过滤） |
 | 滑动曝光 | `reporter.report(userId, videoId, 'exposure')`（log-service 实时写 Redis 曝光 ZSet；visitorId 模式 userId 为空仍上报） |
 | 下拉刷新 | `reporter.report(userId, null, 'refresh')` |
