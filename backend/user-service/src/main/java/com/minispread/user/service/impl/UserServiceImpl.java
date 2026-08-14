@@ -5,16 +5,14 @@ import com.minispread.user.dto.LoginResponse;
 import com.minispread.user.entity.User;
 import com.minispread.user.mapper.UserMapper;
 import com.minispread.user.service.UserService;
+import com.minispread.user.service.WechatService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.util.DigestUtils;
-
-import java.nio.charset.StandardCharsets;
 
 /**
  * 用户服务实现
- * 登录逻辑：模拟微信 openId → 查库 → 新用户自动注册
+ * 登录逻辑：code 换真实 openId → 查库 → 新用户自动注册
  */
 @Slf4j
 @Service
@@ -22,19 +20,18 @@ import java.nio.charset.StandardCharsets;
 public class UserServiceImpl implements UserService {
 
     private final UserMapper userMapper;
+    private final WechatService wechatService;
 
     /**
      * 登录/注册
-     * 学习项目中不真实调用微信接口，用 code 的 MD5 模拟 openId
+     * 微信官方时序: 小程序 wx.login() 的 code → 服务端 jscode2session → openId
      */
     @Override
     public LoginResponse login(String code) {
-        // 1. 模拟解析微信 code → openId
-        //    生产环境应调用微信接口:
-        //    GET https://api.weixin.qq.com/sns/jscode2session?appid=xxx&secret=xxx&js_code=xxx&grant_type=authorization_code
-        String openId = "mock_" + DigestUtils.md5DigestAsHex(code.getBytes(StandardCharsets.UTF_8));
+        // 1. 调用微信接口用 code 换取真实 openId
+        String openId = wechatService.getOpenId(code);
 
-        log.info("用户登录: code={}, openId={}", code, openId);
+        log.info("用户登录: openId={}", openId);
 
         // 2. 查库判断是否为新用户
         LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<>();

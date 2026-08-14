@@ -1,9 +1,0 @@
-com/minispread/recommend/service/impl/RecommendServiceImpl.class
-com/minispread/recommend/RecommendServiceApplication.class
-com/minispread/recommend/controller/RecommendController.class
-com/minispread/recommend/config/RedisConfig.class
-com/minispread/recommend/entity/Video.class
-com/minispread/recommend/mapper/VideoMapper.class
-com/minispread/recommend/dto/VideoVO.class
-com/minispread/recommend/service/RecommendService.class
-com/minispread/recommend/cache/VideoCache.class

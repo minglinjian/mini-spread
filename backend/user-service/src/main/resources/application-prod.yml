@@ -10,6 +10,13 @@ spring:
     password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
+# 微信小程序配置（secret 必须通过环境变量提供）
+wechat:
+  appid: ${WECHAT_APPID:wx39b3ab77d63e9dee}
+  secret: ${WECHAT_SECRET:}
+  connect-timeout: ${WECHAT_CONNECT_TIMEOUT:3000}
+  read-timeout: ${WECHAT_READ_TIMEOUT:5000}
+
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true

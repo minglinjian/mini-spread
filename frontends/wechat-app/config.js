@@ -11,4 +11,9 @@ module.exports = {
   // 必须用 https：nginx 80 端口 301 跳 https，POST 请求跟随后会被降级成 GET
   baseUrl: 'https://api.flowyflix.com',
 
+  // wx.request 请求超时（毫秒）
+  requestTimeout: 10000,
+
+  // 登录失败自动重试次数（每次重试前重新 wx.login 获取新 code）
+  loginRetryCount: 2
 }

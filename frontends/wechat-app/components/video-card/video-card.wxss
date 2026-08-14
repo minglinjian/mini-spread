@@ -24,23 +24,107 @@
   z-index: 10;
 }
 
-/* 底部信息区 */
+/* 底部渐变遮罩（抖音式: 增强标题与进度条可读性）
+   无点击事件，点击会冒泡到 card-container 触发播放/暂停 */
+.bottom-gradient {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 280rpx;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.6) 0%, rgba(0, 0, 0, 0) 100%);
+  z-index: 16;
+}
+
+/* 底部信息区
+   底部留出进度条(48rpx 热区) + 时间文本的高度，避免重叠 */
 .bottom-info {
   position: absolute;
   bottom: 0;
   left: 0;
   right: 160rpx;  /* 给右侧操作栏留空间 */
-  padding: 20rpx 30rpx;
+  padding: 0 30rpx calc(100rpx + env(safe-area-inset-bottom));
   z-index: 20;
 }
 
-/* 进度条 */
+/* 视频标题（抖音式: 白色加粗，最多两行超出省略） */
+.video-title {
+  color: #ffffff;
+  font-size: 30rpx;
+  font-weight: 500;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  text-shadow: 0 2rpx 4rpx rgba(0, 0, 0, 0.4);
+}
+
+/* 进度条容器（抖音式: 左右留边距、贴底；独立于标题容器） */
+.progress-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: env(safe-area-inset-bottom);
+  padding: 0 32rpx;
+  z-index: 20;
+}
+
+/* 进度条触摸热区（比可视线条高，便于点击拖拽）
+   catchtouchmove 阻止手势冒泡，此区域不支持上下滑动切视频（与抖音一致） */
 .progress-bar {
+  width: 100%;
+  height: 48rpx;
+  display: flex;
+  align-items: center;
+}
+
+/* 可视线条 */
+.progress-line {
+  position: relative;
   width: 100%;
   height: 4rpx;
   background-color: rgba(255, 255, 255, 0.3);
   border-radius: 2rpx;
-  margin-bottom: 16rpx;
+}
+
+.progress-fill {
+  position: relative;
+  height: 100%;
+  background-color: #ffffff;
+  border-radius: 2rpx;
+  transition: width 0.3s linear;
+}
+
+/* 拖拽时取消宽度过渡，保证跟手 */
+.progress-fill.dragging {
+  transition: none;
+}
+
+/* 拖拽圆点（拖拽时显示） */
+.progress-thumb {
+  position: absolute;
+  right: -10rpx;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20rpx;
+  height: 20rpx;
+  border-radius: 50%;
+  background-color: #ffffff;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.progress-thumb.show {
+  opacity: 1;
+}
+
+/* 时间文本（暂停或拖拽时显示，抖音式） */
+.progress-time {
+  color: #ffffff;
+  font-size: 20rpx;
+  text-shadow: 0 1rpx 2rpx rgba(0, 0, 0, 0.5);
+  margin-top: 10rpx;
 }
 
 .progress-fill {
@@ -48,17 +132,6 @@
   background-color: #ffffff;
   border-radius: 2rpx;
   transition: width 0.3s linear;
-}
-
-/* 视频标题 */
-.video-title {
-  color: #ffffff;
-  font-size: 28rpx;
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-shadow: 0 1rpx 2rpx rgba(0, 0, 0, 0.5);
 }
 
 /* 播放图标（暂停时显示在中间） */
@@ -77,9 +150,15 @@
   z-index: 15;
 }
 
-.icon-text {
-  color: #ffffff;
-  font-size: 48rpx;
+/* CSS 绘制播放三角形
+   不用字符 ▶ 的原因: iOS 真机系统字体缺失该字形时会渲染成灰色小方块 */
+.play-triangle {
+  width: 0;
+  height: 0;
+  border-top: 22rpx solid transparent;
+  border-bottom: 22rpx solid transparent;
+  border-left: 36rpx solid #ffffff;
+  margin-left: 8rpx; /* 光学居中补偿: 三角形重心偏左 */
 }
 
 /* 错误提示覆盖层 */

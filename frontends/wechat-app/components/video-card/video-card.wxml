@@ -6,7 +6,9 @@
     video    — 视频数据 { id, videoUrl, coverUrl, title, duration }
     isActive — 是否为当前播放的视频
 -->
-<view class="card-container">
+<!-- 卡片整体可点击: 播放中点击任意空白处暂停，暂停时点击恢复播放 -->
+<!-- （封面/图标/错误层用 catchtap 阻止冒泡，保证每次点击只触发一次） -->
+<view class="card-container" bindtap="togglePlay">
   <!-- 视频播放器（全屏） -->
   <!-- 只在渲染窗口内（当前 ±1）才创建原生播放器实例:
        当前视频负责播放，相邻视频静默预加载，窗口外销毁释放资源。
@@ -19,9 +21,11 @@
     poster="{{coverFailed ? video.coverUrl : ''}}"
     object-fit="contain"
     direction="0"
+    controls="{{false}}"
     show-center-play-btn="{{false}}"
     show-play-btn="{{false}}"
     enable-progress-gesture="{{false}}"
+    catchtap="togglePlay"
     bindplay="onPlay"
     bindpause="onPause"
     bindtimeupdate="onTimeUpdate"
@@ -36,27 +40,46 @@
     src="{{video.coverUrl}}"
     mode="aspectFill"
     binderror="onCoverError"
-    bindtap="togglePlay"
+    catchtap="togglePlay"
   />
 
-  <!-- 底部信息区: 进度条 + 标题 -->
-  <view class="bottom-info">
-    <!-- 进度条 -->
-    <view class="progress-bar">
-      <view class="progress-fill" style="width: {{progress}}%"></view>
-    </view>
+  <!-- 底部渐变遮罩（抖音式: 增强标题与进度条可读性） -->
+  <view class="bottom-gradient"></view>
 
-    <!-- 标题 -->
+  <!-- 底部信息区: 标题（抖音式） -->
+  <view class="bottom-info">
     <view class="video-title">{{video.title}}</view>
   </view>
 
-  <!-- 播放/暂停图标（中间） -->
-  <view wx:if="{{!isPlaying && !showCover}}" class="play-icon" bindtap="togglePlay">
-    <text class="icon-text">▶</text>
+  <!-- 进度条（抖音式: 左右留边距贴底，支持拖拽定位，暂停/拖拽时显示时间） -->
+  <view class="progress-wrap">
+    <view
+      class="progress-bar"
+      catchtouchstart="onBarTouchStart"
+      catchtouchmove="onBarTouchMove"
+      catchtouchend="onBarTouchEnd"
+      catchtouchcancel="onBarTouchEnd"
+      catchtap="onBarTap"
+    >
+      <view class="progress-line">
+        <view class="progress-fill {{isDragging ? 'dragging' : ''}}" style="width: {{progress}}%">
+          <view class="progress-thumb {{isDragging ? 'show' : ''}}"></view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 时间显示（暂停或拖拽时显示） -->
+    <view wx:if="{{!isPlaying || isDragging}}" class="progress-time">{{currentTimeText}} / {{durationText}}</view>
+  </view>
+
+  <!-- 播放图标（暂停时居中显示，含初始封面状态；播放中隐藏）
+       三角形用 CSS 绘制，避免 iOS 真机上 ▶ 字符渲染成灰色方块 -->
+  <view wx:if="{{!isPlaying && !showError}}" class="play-icon" catchtap="togglePlay">
+    <view class="play-triangle"></view>
   </view>
 
   <!-- 错误提示 + 重试 -->
-  <view wx:if="{{showError}}" class="error-overlay" bindtap="retry">
+  <view wx:if="{{showError}}" class="error-overlay" catchtap="retry">
     <view class="error-box">
       <text class="error-icon">⚠️</text>
       <text class="error-text">{{errorMsg}}</text>

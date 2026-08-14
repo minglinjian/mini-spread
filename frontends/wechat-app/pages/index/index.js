@@ -51,6 +51,7 @@ Page({
   /**
    * 等待登录完成
    * 因为 wx.login 是异步的，可能需要等 onLaunch 完成
+   * 登录带重试（最坏 3 次请求 × 10s 超时），等待上限 30s
    */
   waitForLogin() {
     const app = getApp()
@@ -62,10 +63,11 @@ Page({
         this.setData({ userId })
         this.loadVideos()
       }
-      if (++retries > 20) {
+      if (++retries > 60) {
         clearInterval(timer)
         console.error('登录超时')
         this.setData({ loading: false })
+        wx.showToast({ title: '登录超时，请下拉刷新重试', icon: 'none' })
       }
     }, 500)
   },

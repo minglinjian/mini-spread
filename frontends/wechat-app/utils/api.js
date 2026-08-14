@@ -22,6 +22,7 @@ function call(method, path, data) {
       url: config.baseUrl + path,
       method: method,
       data: method === 'GET' ? undefined : data,
+      timeout: config.requestTimeout || 10000,
       header: {
         'Content-Type': 'application/json'
       },
