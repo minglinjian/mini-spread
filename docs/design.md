@@ -201,7 +201,8 @@ mini-spread/
 │   │   │   └── action-bar/
 │   │   └── utils/
 │   │       ├── api.js               # 统一 call(method, path, data)
-│   │       └── reporter.js          # 日志上报封装
+│   │       ├── reporter.js          # 日志上报封装
+│   │       └── visitor.js           # 访客ID 生成/持久化
 │   │
 │   └── video-admin-web/             # PC 管理后台
 │       ├── package.json
@@ -486,13 +487,6 @@ Content-Type: application/json
 ```
 逻辑：前端直传 COS 成功后调用，写入 `t_video`，status 默认 1（已发布）。
 
-#### 3c. 上传视频（服务端中转，兼容保留）
-```
-POST /api/admin/video/upload
-```
-请求：`multipart/form-data`，字段 `title` + `videoFile` + `coverFile`
-逻辑：文件经 CVM → COS SDK 上传到 COS（会消耗 CVM 带宽）。
-
 #### 4. 视频分页列表 + 搜索 + 状态过滤
 ```
 GET /api/admin/video/list?page=1&size=10&id=1&title=关键词&status=1
@@ -587,6 +581,11 @@ POST /api/admin/video/{id}/offline
 ```
 GET /api/video/recommend?userId=1&page=1&size=4
 ```
+参数：
+- `userId` — 用户ID（未登录不传，改用 visitorId 去重）
+- `page` — 本次会话第几次请求（小程序端每次加载 +1）；当前不参与切片，预留用于后续内容打散/多样性策略
+- `size` — 每次下发条数（feed 语义）
+
 响应：
 ```json
 {
@@ -600,7 +599,7 @@ GET /api/video/recommend?userId=1&page=1&size=4
       "likeCount": 100, "shareCount": 50,
       "favCount": 30, "playCount": 1000
     }],
-    "page": 1, "size": 10, "hasMore": true
+    "page": 1, "size": 4, "hasMore": true
   }
 }
 ```
@@ -615,7 +614,7 @@ GET /api/video/recommend?userId=1&page=1&size=4
      → 合并去重为 history 集合
   b. 召回策略依次召回 → 合并去重            → 候选 video_id
   c. 用 history 过滤候选（曝光过/下发过的不再出）
-  d. 分页切片 (page, size)
+  d. 取前 size 个（feed 语义，不按 page 偏移；page 记录本次会话请求次数，为后续内容打散/多样性策略预留）
 
 步骤② 补全（读 MySQL）
   e. SELECT * FROM t_video WHERE status=1 AND id IN (切片ID)
@@ -645,7 +644,7 @@ mini-spread:
     recall:
       strategies:
         - name: popular        # 策略名 = RecallStrategy.name()
-          size: 20             # 该策略召回数量
+          size: 100            # 该策略召回数量
 ```
 
 > 已删除 `GET /api/video/popular` 接口。候选池由 `video:popular` ZSet 决定（job-service 写 top 100）。
@@ -813,8 +812,6 @@ VideoAdminController
     → videoMapper.insert(Video) [status=1]
     → return { id }
 
-  POST   /api/admin/video/upload           # 保留：服务端中转上传（兼容）
-
   GET    /api/admin/video/list             # 分页列表 + 搜索
     → videoMapper.selectPageWithSearch()
     → 拼接 CDN URL: cdnDomain + "/" + coverPath
@@ -866,7 +863,7 @@ long countWithSearch(
 | `config/JwtUtil.java` | JWT 生成、校验、解析工具类 |
 | `config/JwtAuthInterceptor.java` | 拦截器：校验 `Authorization: Bearer <token>` |
 | `config/WebMvcConfig.java` | 拦截器注册 + CORS 配置 |
-| `storage/CosStorageService.java` | COS 上传/删除 + 预签名 URL 生成 |
+| `storage/CosStorageService.java` | COS 上传（封面）+ 预签名 URL 生成 |
 | `controller/AuthController.java` | `POST /api/admin/login` |
 | `controller/VideoAdminController.java` | CRUD + 直传端点 |
 | `dto/PrepareUploadRequest.java` | 直传：预签名请求 |
@@ -923,19 +920,18 @@ JWT_SECRET=<JWT密钥>
 ```
 RecommendController
   GET /api/video/recommend
-    → recommendService.getRecommend(userId, page, size)
+    → recommendService.getRecommend(userId, page, size, visitorId)
       步骤① 召回（只读 Redis）:
         → recallManager.recall() → 召回策略合并去重（视频 ID）
-        → VideoCache.getSeenVideoIds(userId) → Redis SMEMBERS
-        → 过滤已下发 → 分页切片
+        → 并发读取 4 份去重 ZSet（user/visitor × exposure/history）→ 合并去重
+        → 过滤已曝光/已下发 → 取前 size 个（feed 语义）
       步骤② 补全（读 MySQL）:
         → videoMapper.selectByIdsIn(pageIds) → 按召回顺序重排
         → 拼接 CDN 域名 → VideoVO
-        → 异步 VideoCache.addSeenVideoIds(userId, pageIds) → Redis SADD + EXPIRE(1h)
+        → 异步 ZADD 下发记录（user 优先，无 user 用 visitor，只写一个 key）
 ```
 
-> **召回策略模块化**：`RecallStrategy` 接口（name + recall），当前实现 `PopularRecallStrategy`（读 `video:popular` ZSet），未来策略实现接口并在 `mini-spread.recommend.recall.strategies` 配置启用。召回禁止读 MySQL。
-> **定时聚合已拆分到 job-service (8085)。** `video:popular` ZSet 由 job-service 每 5 分钟重建（top 100，member=videoId，score=play_count）。已删除 `/api/video/popular` 接口。
+> 去重数据结构、召回策略与配置详见上文「三、视频推荐服务」API 设计。
 
 ### 4. 日志服务 (8084)
 
@@ -1061,7 +1057,13 @@ module.exports = {
   // wx.request 超时（毫秒）
   requestTimeout: 10000,
   // 登录失败自动重试次数（每次重试前重新 wx.login 取新 code）
-  loginRetryCount: 2
+  loginRetryCount: 2,
+
+  // 推荐接口每页请求条数（feed 流分页 size）
+  feedSize: 4,
+
+  // 访客ID长度（BASE62 字符数，12 位 ≈ 71bit 熵）
+  visitorIdLength: 12
 }
 ```
 
@@ -1154,7 +1156,7 @@ function report(userId, videoId, action) {
 2. 进入首页
    视频推荐服务 :8083 GET /api/video/recommend（api.js 自动附 visitorId）
      → 并发读取 4 份去重数据（user/visitor × exposure/history ZSet）→ 合并去重
-     → 召回候选 → 过滤 history → 分页切片
+     → 召回候选 → 过滤 history → 取前 size 个
      → SELECT t_video WHERE id IN (...) AND status=1 补全
      → 异步 ZADD user:history:{userId}（无 userId 用 visitor:history:{visitorId}）+ 容量裁剪 + TTL 续期
      → 返回列表（视频/封面 URL 指向 CDN）
@@ -1449,7 +1451,7 @@ curl https://api.example.com/api/admin/video/list?page=1
 | 服务独立 | 5 个服务无互调，各自启动不依赖其他服务 |
 | 共享数据库 | 5 个服务连同一 MySQL，各管各表，推荐服务只读 t_video |
 | 计数最终一致 | 由 job-service 定时任务聚合 t_video_action_log，有 5 分钟延迟 |
-| Redis 降级 | 推荐服务 Redis 异常时自动降级 MySQL |
+| Redis 降级 | 推荐服务 Redis 读取失败降级为空集（不阻塞推荐）；日志服务曝光写入失败仅告警 |
 | 日志异步 | `@EnableAsync` + `@Async`，不阻塞前端响应 |
 | COS 安全 | Bucket 私有读写，CDN 回源鉴权访问，预签名 URL 上传 |
 | 文件上传 | 视频数据不经过 CVM（预签名 URL 直传 COS），零带宽消耗 |

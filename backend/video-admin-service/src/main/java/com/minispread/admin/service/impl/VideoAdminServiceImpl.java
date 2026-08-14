@@ -43,32 +43,6 @@ public class VideoAdminServiceImpl implements VideoAdminService {
     private final COSClient cosClient;
 
     /**
-     * 上传视频
-     */
-    @Override
-    public Video upload(String title, MultipartFile videoFile, MultipartFile coverFile) {
-        try {
-            String videoPath = cosStorageService.saveVideo(videoFile);
-            String coverPath = cosStorageService.saveCover(coverFile);
-
-            Video video = new Video();
-            video.setTitle(title);
-            video.setFilePath(videoPath);
-            video.setCoverPath(coverPath);
-            video.setDuration(0);
-            video.setStatus(1);
-
-            videoMapper.insert(video);
-            log.info("视频上传成功: id={}, title={}", video.getId(), title);
-
-            return video;
-        } catch (IOException e) {
-            log.error("视频上传失败", e);
-            throw new RuntimeException("视频上传失败: " + e.getMessage());
-        }
-    }
-
-    /**
      * 准备上传 — 生成 COS key 和预签名 URL
      */
     @Override

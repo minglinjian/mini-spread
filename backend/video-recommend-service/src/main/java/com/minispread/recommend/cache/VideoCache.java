@@ -90,9 +90,8 @@ public class VideoCache {
                     .map(Long::parseLong)
                     .collect(Collectors.toSet());
         } catch (Exception e) {
-            // 降级: 读取失败（含旧版 Set 类型的 key 冲突）返回空集，不阻塞推荐
+            // 降级: 读取失败返回空集，不阻塞推荐
             log.warn("Redis 读取去重数据失败, key={}, 降级返回空集合", key, e);
-            safeDelete(key);
             return Collections.emptySet();
         }
     }
@@ -110,15 +109,8 @@ public class VideoCache {
         try {
             writeZSet(key, videoIds);
         } catch (Exception e) {
-            // 兼容旧版 Set 类型的历史 key: 类型冲突时清掉重建后重试一次
-            log.warn("Redis 写入下发记录失败, key={}, 清理旧格式后重试", key, e);
-            try {
-                safeDelete(key);
-                writeZSet(key, videoIds);
-            } catch (Exception ex) {
-                log.warn("Redis 写入下发记录失败, key={}", key, ex);
-                // 降级: 不阻塞主流程，下次请求可能重复下发部分视频
-            }
+            // 降级: 不阻塞主流程，下次请求可能重复下发部分视频
+            log.warn("Redis 写入下发记录失败, key={}", key, e);
         }
     }
 
@@ -137,16 +129,5 @@ public class VideoCache {
         }
 
         redisTemplate.expire(key, props.getHistoryTtlSeconds(), TimeUnit.SECONDS);
-    }
-
-    /**
-     * 删除 key（清理旧格式数据），失败忽略
-     */
-    private void safeDelete(String key) {
-        try {
-            redisTemplate.delete(key);
-        } catch (Exception ignore) {
-            // ignore
-        }
     }
 }

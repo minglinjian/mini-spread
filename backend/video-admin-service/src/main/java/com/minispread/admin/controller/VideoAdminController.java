@@ -17,11 +17,12 @@ import java.util.Map;
 /**
  * 视频管理接口
  *
- * POST   /api/admin/video/upload       — 上传视频
  * GET    /api/admin/video/list         — 分页列表 + 搜索
  * PUT    /api/admin/video/{id}         — 修改视频（标题/封面）
  * POST   /api/admin/video/{id}/publish — 发布视频
  * POST   /api/admin/video/{id}/offline — 下架视频
+ * POST   /api/admin/video/prepare-upload — 获取预签名 URL（前端直传 COS）
+ * POST   /api/admin/video/save         — 直传完成后保存记录
  * POST   /api/admin/video/batch-upload — 批量上传（CSV）
  */
 @RestController
@@ -30,26 +31,6 @@ import java.util.Map;
 public class VideoAdminController {
 
     private final VideoAdminService videoAdminService;
-
-    /**
-     * 上传视频
-     */
-    @PostMapping("/upload")
-    public ResponseEntity<Map<String, Object>> upload(
-            @RequestParam("title") String title,
-            @RequestParam("videoFile") MultipartFile videoFile,
-            @RequestParam("coverFile") MultipartFile coverFile) {
-
-        Video video = videoAdminService.upload(title, videoFile, coverFile);
-
-        Map<String, Object> data = new HashMap<>();
-        data.put("id", video.getId());
-
-        Map<String, Object> result = new HashMap<>();
-        result.put("code", 200);
-        result.put("data", data);
-        return ResponseEntity.ok(result);
-    }
 
     /**
      * 准备上传 — 前端直传 COS 前获取预签名 URL 和 COS key

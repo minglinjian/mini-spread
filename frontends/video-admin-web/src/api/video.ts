@@ -30,23 +30,6 @@ export async function listVideos(
   return res.data.data;
 }
 
-// 上传视频（服务端中转，已废弃）
-export async function uploadVideo(
-  title: string,
-  videoFile: File,
-  coverFile: File
-): Promise<{ id: number }> {
-  const formData = new FormData();
-  formData.append('title', title);
-  formData.append('videoFile', videoFile);
-  formData.append('coverFile', coverFile);
-
-  const res = await client.post('/admin/video/upload', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  });
-  return res.data.data;
-}
-
 // 预签名上传响应
 export interface PrepareUploadData {
   videoKey: string;

@@ -28,29 +28,12 @@ public class CosStorageService {
     private final CosConfig cosConfig;
 
     /**
-     * 上传视频到 COS
-     * @param file 上传的视频文件
-     * @return COS key，如 "videos/uuid.mp4"
-     */
-    public String saveVideo(MultipartFile file) throws IOException {
-        return saveFile(file, "videos", "video/mp4");
-    }
-
-    /**
      * 上传封面到 COS
      * @param file 上传的封面文件
      * @return COS key，如 "covers/uuid.jpg"
      */
     public String saveCover(MultipartFile file) throws IOException {
         return saveFile(file, "covers", "image/jpeg");
-    }
-
-    /**
-     * 删除 COS 对象
-     */
-    public void delete(String key) {
-        cosClient.deleteObject(cosConfig.getBucket(), key);
-        log.info("COS 文件已删除: {}", key);
     }
 
     /**
@@ -62,17 +45,6 @@ public class CosStorageService {
     public URL generatePresignedUploadUrl(String key, Date expiration) {
         return cosClient.generatePresignedUrl(
                 cosConfig.getBucket(), key, expiration, HttpMethodName.PUT);
-    }
-
-    /**
-     * 生成预签名下载 URL（私有 bucket 访问）
-     * @param key        COS 对象 key，如 "videos/uuid.mp4"
-     * @param expiration 过期时间
-     * @return 预签名 GET URL
-     */
-    public URL generatePresignedDownloadUrl(String key, Date expiration) {
-        return cosClient.generatePresignedUrl(
-                cosConfig.getBucket(), key, expiration, HttpMethodName.GET);
     }
 
     /**

@@ -13,11 +13,6 @@ import java.util.Map;
 public interface VideoAdminService {
 
     /**
-     * 上传视频（服务端中转，已废弃 — 推荐用 prepareUpload + saveVideo 直传方案）
-     */
-    Video upload(String title, MultipartFile videoFile, MultipartFile coverFile);
-
-    /**
      * 准备上传 — 生成 COS key 和预签名 URL
      * @param title    视频标题
      * @param videoExt 视频扩展名
