@@ -32,7 +32,8 @@ mybatis-plus:
 mini-spread:
   cdn-domain: ${COS_CDN_DOMAIN}
   recommend:
-    history-ttl-hours: 1
+    history-max-size: 200        # 下发记录 ZSet 最大容量
+    history-ttl-seconds: 1800    # 下发记录 ZSet TTL（秒，30 分钟）
     recall:
       strategies:
         - name: popular

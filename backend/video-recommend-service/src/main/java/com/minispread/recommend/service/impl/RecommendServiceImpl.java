@@ -13,13 +13,15 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 /**
  * 视频推荐服务实现
  *
  * 两步流水线:
- * 步骤① 召回（只读 Redis）: 召回策略 → 合并去重 → 过滤下发历史 → 分页切片
+ * 步骤① 召回（只读 Redis）: 召回策略 → 合并去重 → 并发读取 4 份去重数据
+ *        （user/visitor × exposure/history）过滤 → 分页切片
  * 步骤② 补全（读 MySQL）:   按 ID 查 t_video → 按召回顺序重排 → 拼 CDN URL
  */
 @Slf4j
@@ -38,13 +40,13 @@ public class RecommendServiceImpl implements RecommendService {
      * 获取个性化推荐
      */
     @Override
-    public Map<String, Object> getRecommend(Long userId, int page, int size) {
+    public Map<String, Object> getRecommend(Long userId, int page, int size, String visitorId) {
         // ============ 步骤① 召回：只读 Redis ============
         // 1. 召回策略获取候选 ID（去重保序）
         List<Long> candidateIds = recallManager.recall();
 
-        // 2. 过滤已下发历史
-        Set<Long> seenIds = videoCache.getSeenVideoIds(userId);
+        // 2. 并发读取 4 份去重数据（user/visitor × exposure/history），合并去重后过滤
+        Set<Long> seenIds = buildHistory(userId, visitorId);
         List<Long> freshIds = candidateIds.stream()
                 .filter(id -> !seenIds.contains(id))
                 .collect(Collectors.toList());
@@ -67,9 +69,9 @@ public class RecommendServiceImpl implements RecommendService {
                 .map(v -> VideoVO.from(v, cdnDomain))
                 .collect(Collectors.toList());
 
-        // 5. 异步写入下发历史（TTL 可配置）
+        // 5. 异步写入下发记录（key 选择: user 优先，无 user 用 visitor，只写一个）
         if (!pageIds.isEmpty()) {
-            asyncAddHistory(userId, pageIds);
+            asyncAddHistory(userId, visitorId, pageIds);
         }
 
         boolean hasMore = freshIds.size() > size;
@@ -79,15 +81,47 @@ public class RecommendServiceImpl implements RecommendService {
         result.put("size", size);
         result.put("hasMore", hasMore);
 
-        log.info("推荐视频: userId={}, page={}, 候选 {} 条, 返回 {} 条", userId, page, candidateIds.size(), voList.size());
+        log.info("推荐视频: userId={}, visitorId={}, page={}, 候选 {} 条, 去重 {} 条, 返回 {} 条",
+                userId, visitorId, page, candidateIds.size(), seenIds.size(), voList.size());
         return result;
     }
 
     /**
-     * 异步写入下发历史到 Redis
+     * 并发读取 4 份去重数据:
+     * user/visitor × exposure ZSet/history ZSet → 合并去重
+     * 每份读取内部降级为空集，任一失败不影响整体
+     */
+    private Set<Long> buildHistory(Long userId, String visitorId) {
+        List<CompletableFuture<Set<Long>>> futures = new ArrayList<>();
+
+        if (userId != null && userId > 0) {
+            futures.add(CompletableFuture.supplyAsync(() -> videoCache.getExposedVideoIds(userId)));
+            futures.add(CompletableFuture.supplyAsync(() -> videoCache.getSeenVideoIds(userId)));
+        }
+        if (visitorId != null && !visitorId.isEmpty()) {
+            futures.add(CompletableFuture.supplyAsync(() -> videoCache.getExposedVideoIdsByVisitor(visitorId)));
+            futures.add(CompletableFuture.supplyAsync(() -> videoCache.getSeenVideoIdsByVisitor(visitorId)));
+        }
+        if (futures.isEmpty()) {
+            return Collections.emptySet();
+        }
+
+        Set<Long> history = new HashSet<>();
+        for (CompletableFuture<Set<Long>> future : futures) {
+            try {
+                history.addAll(future.join());
+            } catch (Exception e) {
+                log.warn("读取去重数据失败", e);
+            }
+        }
+        return history;
+    }
+
+    /**
+     * 异步写入下发记录到 Redis
      */
     @Async
-    void asyncAddHistory(Long userId, List<Long> videoIds) {
-        videoCache.addSeenVideoIds(userId, videoIds);
+    void asyncAddHistory(Long userId, String visitorId, List<Long> videoIds) {
+        videoCache.addSeenVideoIds(userId, visitorId, videoIds);
     }
 }

@@ -6,6 +6,7 @@ import com.minispread.log.entity.VideoActionLog;
 import com.minispread.log.mapper.LoginLogMapper;
 import com.minispread.log.mapper.RefreshLogMapper;
 import com.minispread.log.mapper.VideoActionLogMapper;
+import com.minispread.log.redis.ExposureRedis;
 import com.minispread.log.service.LogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,7 +21,7 @@ import org.springframework.stereotype.Service;
  * - "refresh"   → t_refresh_log      (与视频无关)
  * - 其余        → t_video_action_log (与视频关联)
  *
- * 纯上报，不调任何其他服务，不做计数或统计。
+ * 曝光( exposure )额外实时写入 Redis ZSet，供推荐侧去重。
  */
 @Slf4j
 @Service
@@ -30,6 +31,7 @@ public class LogServiceImpl implements LogService {
     private final LoginLogMapper loginLogMapper;
     private final RefreshLogMapper refreshLogMapper;
     private final VideoActionLogMapper videoActionLogMapper;
+    private final ExposureRedis exposureRedis;
 
     /**
      * 异步处理日志写入
@@ -62,6 +64,11 @@ public class LogServiceImpl implements LogService {
                 videoActionLogMapper.insert(new VideoActionLog(userId, vid, action, visitorId, ip));
                 log.debug("视频行为日志已写入: userId={}, videoId={}, action={}, visitorId={}, ip={}",
                         userId, vid, action, visitorId, ip);
+
+                // 曝光: 额外实时写入 Redis ZSet（先落库后写 Redis，Redis 失败不影响日志）
+                if ("exposure".equals(action)) {
+                    exposureRedis.record(userId, visitorId, vid);
+                }
                 break;
         }
     }

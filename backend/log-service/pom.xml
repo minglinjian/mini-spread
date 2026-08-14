@@ -35,6 +35,12 @@
             <version>3.5.5</version>
         </dependency>
 
+        <!-- Redis（曝光 ZSet 实时写入，供推荐侧去重） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+
         <!-- MySQL Driver -->
         <dependency>
             <groupId>com.mysql</groupId>

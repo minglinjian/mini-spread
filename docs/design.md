@@ -90,8 +90,8 @@ job-service 内部:
 |------|------|------|-----------|
 | **用户服务** | 8081 | 用户登录、注册、新用户判断 | `t_user` |
 | **视频管理服务** | 8082 | 上传、下架、发布、修改、分页列表搜索、JWT 登录认证 | `t_video` |
-| **视频推荐服务** | 8083 | 个性化推荐（召回只读 Redis + ID 补全读 MySQL）、下发历史过滤 | — |
-| **日志服务** | 8084 | 行为日志接收、异步写入（纯上报，不计数不统计） | `t_login_log`, `t_refresh_log`, `t_video_action_log` |
+| **视频推荐服务** | 8083 | 个性化推荐（召回只读 Redis + ID 补全读 MySQL）、曝光/下发 ZSet 双通道去重过滤 | — |
+| **日志服务** | 8084 | 行为日志接收、异步写入；曝光额外实时写 Redis ZSet（不计数不统计） | `t_login_log`, `t_refresh_log`, `t_video_action_log` |
 | **定时任务服务** | 8085 | 定时聚合 t_video_action_log → 更新计数 → 写 Redis 热门 ZSet | — |
 
 ---
@@ -337,16 +337,32 @@ CSV: 标题,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
 | created_at | DATETIME | 创建时间 |
 | updated_at | DATETIME | 最后更新时间 |
 
-### 用户下发历史 — 视频推荐服务管理（Redis）
+### 推荐去重数据（Redis ZSet，时间倒排）
 
-| Key | 类型 | TTL | 说明 |
-|------|------|------|------|
-| `user:history:{userId}` | Set | 86400s (24h) | 存储已下发视频 ID |
+**下发记录 — 推荐服务写入**（key 选择: 有 userId 写 user key，否则写 visitor key，只写一个）：
 
-- `SADD user:history:{userId} {videoId}` — 下发时写入
-- `SMEMBERS user:history:{userId}` — 获取已下发集合（用于过滤）
-- `EXPIRE user:history:{userId} 86400` — 每次写入续期 TTL
-- 24 小时后自动过期，同一用户不会永远看不到同一视频
+| Key | 类型 | 容量 | TTL | 说明 |
+|------|------|------|------|------|
+| `user:history:{userId}` | ZSet | 200 | 1800s (30min) | 已下发视频 ID，member=videoId，score=秒级时间戳 |
+| `visitor:history:{visitorId}` | ZSet | 200 | 1800s (30min) | 同上（未登录访客） |
+
+- `ZADD key score视频Id 当前秒` — 下发时写入
+- `ZREMRANGEBYRANK` — 容量超限保留最新 200 个（`mini-spread.recommend.history-max-size` 可配）
+- `EXPIRE` — 每次写入续期 TTL（`mini-spread.recommend.history-ttl-seconds` 可配，默认 1800）
+- 30 分钟后自动过期，同一用户/访客不会永远看不到同一视频
+
+**曝光记录 — 日志服务上报时实时写入**（推荐服务只读）：
+
+| Key | 类型 | 容量 | TTL | 说明 |
+|------|------|------|------|------|
+| `user:exposure:{userId}` | ZSet | 500 | 604800s (7d) | 已曝光视频 ID，score=秒级时间戳（曝光时刻） |
+| `visitor:exposure:{visitorId}` | ZSet | 500 | 604800s (7d) | 同上（未登录访客） |
+
+- key 选择同上: 有 userId 写 user key，否则写 visitor key，只写一个
+- 容量 `mini-spread.log.exposure.max-size`（默认 500）、TTL `mini-spread.log.exposure.ttl-seconds`（默认 604800）可配
+- 写入失败仅告警降级，不影响日志落库
+
+**推荐过滤**: 推荐时并发读取 4 份（user/visitor × exposure/history，CompletableFuture），合并去重后作为 history 过滤召回结果；每份读取失败独立降级为空集。
 
 ### 用户登录日志表 `t_login_log` — 日志服务管理
 
@@ -593,16 +609,20 @@ GET /api/video/recommend?userId=1&page=1&size=4
 
 ```
 步骤① 召回（只读 Redis，禁止读 MySQL）
-  a. SMEMBERS user:history:{userId}         → 已下发集合
+  a. 并发读取 4 份去重数据（CompletableFuture）:
+       user:exposure / visitor:exposure（ZSet）
+       user:history / visitor:history（ZSet）
+     → 合并去重为 history 集合
   b. 召回策略依次召回 → 合并去重            → 候选 video_id
-  c. 过滤已下发
+  c. 用 history 过滤候选（曝光过/下发过的不再出）
   d. 分页切片 (page, size)
 
 步骤② 补全（读 MySQL）
   e. SELECT * FROM t_video WHERE status=1 AND id IN (切片ID)
   f. Java 侧按召回顺序重排（SQL IN 不保序）
   g. 拼 CDN URL → VideoVO 返回
-  h. 异步 SADD user:history:{userId} + EXPIRE（TTL 可配置，默认 1h）
+  h. 异步 ZADD user:history:{userId}（无 userId 用 visitor:history:{visitorId}，只写一个 key）
+     + 容量裁剪 200 + EXPIRE（TTL 1800s，均可配置）
 ```
 
 **召回策略模块化**（可扩展）：
@@ -620,7 +640,8 @@ RecallManager — Spring 收集所有策略 Bean，按配置顺序执行合并�
 ```yaml
 mini-spread:
   recommend:
-    history-ttl-hours: 1      # 下发历史 TTL（可配置）
+    history-max-size: 200      # 下发记录 ZSet 最大容量（可配置）
+    history-ttl-seconds: 1800  # 下发记录 ZSet TTL 秒（30 分钟，可配置）
     recall:
       strategies:
         - name: popular        # 策略名 = RecallStrategy.name()
@@ -655,6 +676,7 @@ POST /api/log/action
   - 其余 → 写入 `t_video_action_log`（含 videoId）
 - 服务端解析客户端真实 IP：`X-Forwarded-For` 首个地址 → `X-Real-IP` → `remoteAddr`（nginx 已配置透传）
 - `visitorId`、`ip` 随日志写入三张表
+- **`exposure` 额外实时写入 Redis ZSet**（`user:exposure:{userId}` 或 `visitor:exposure:{visitorId}`，score=秒级时间戳），供推荐侧去重；先落库后写 Redis，Redis 失败不影响日志
 - `@Async` 异步写入。**仅写日志，不做任何计数或统计。**
 
 ---
@@ -1112,8 +1134,8 @@ function report(userId, videoId, action) {
 | 操作 | 调用 |
 |------|------|
 | 登录 | `api.call('POST', '/api/user/login', {code})` + `reporter.report(userId, null, 'login')` |
-| 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...')`（api.js 自动附 visitorId，后端占位未使用） |
-| 滑动曝光 | `reporter.report(userId, videoId, 'exposure')` |
+| 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...')`（api.js 自动附 visitorId，参与曝光/下发去重合并过滤） |
+| 滑动曝光 | `reporter.report(userId, videoId, 'exposure')`（log-service 实时写 Redis 曝光 ZSet） |
 | 下拉刷新 | `reporter.report(userId, null, 'refresh')` |
 | 点赞/收藏/分享/播放 | `reporter.report(userId, videoId, action)` |
 
@@ -1130,10 +1152,11 @@ function report(userId, videoId, action) {
      → 上报 login 日志（t_login_log，含 visitor_id/ip）
 
 2. 进入首页
-   视频推荐服务 :8083 GET /api/video/recommend（api.js 自动附 visitorId，后端占位未使用）
-     → Redis SMEMBERS user:history:{userId} → 已下发视频ID
-     → SELECT t_video WHERE id NOT IN (...) AND status=1
-     → Redis SADD user:history:{userId} + EXPIRE 24h
+   视频推荐服务 :8083 GET /api/video/recommend（api.js 自动附 visitorId）
+     → 并发读取 4 份去重数据（user/visitor × exposure/history ZSet）→ 合并去重
+     → 召回候选 → 过滤 history → 分页切片
+     → SELECT t_video WHERE id IN (...) AND status=1 补全
+     → 异步 ZADD user:history:{userId}（无 userId 用 visitor:history:{visitorId}）+ 容量裁剪 + TTL 续期
      → 返回列表（视频/封面 URL 指向 CDN）
 
 3. 用户行为上报
@@ -1141,6 +1164,7 @@ function report(userId, videoId, action) {
      → action="login"  → INSERT t_login_log（visitor_id, ip）
      → action="refresh" → INSERT t_refresh_log（visitor_id, ip）
      → 其他(action+videoId) → INSERT t_video_action_log（visitor_id, ip）
+     → action="exposure" → 额外实时写 Redis ZSet user/visitor:exposure:{id}（score=秒级时间戳，容量 500，TTL 7 天）
 
 4. 管理员登录
    管理后台 → :8082 POST /api/admin/login → 返回 JWT token

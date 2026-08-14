@@ -24,17 +24,17 @@ public class RecommendController {
      * 获取个性化推荐视频列表
      * GET /api/video/recommend?userId=1&page=1&size=4&visitorId=xxx
      *
-     * 召回只读 Redis，按 ID 补全读 MySQL，过滤已下发历史
+     * 召回只读 Redis，按 ID 补全读 MySQL，过滤曝光/下发去重数据（user/visitor 双维度）
      */
     @GetMapping("/recommend")
     public ResponseEntity<Map<String, Object>> recommend(
             @RequestParam Long userId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "4") int size,
-            // 访客ID — 占位参数，当前推荐策略未使用，为后续个性化/访客维度分析预留
+            // 访客ID（可为空）: 参与曝光/下发去重数据的合并过滤
             @RequestParam(required = false) String visitorId) {
 
-        Map<String, Object> data = recommendService.getRecommend(userId, page, size);
+        Map<String, Object> data = recommendService.getRecommend(userId, page, size, visitorId);
 
         Map<String, Object> result = new HashMap<>();
         result.put("code", 200);

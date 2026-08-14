@@ -9,6 +9,24 @@ spring:
     username: ${MYSQL_USERNAME}
     password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
+  # Redis 前缀依赖 Spring Boot 版本: 2.7 用 spring.redis，Boot 3.x 才是 spring.data.redis
+  redis:
+    host: ${REDIS_HOST}
+    port: ${REDIS_PORT}
+    password: ${REDIS_PASSWORD}
+    timeout: 3000ms
+    lettuce:
+      pool:
+        max-active: 8
+        max-idle: 8
+        min-idle: 0
+
+# 曝光索引（推荐侧去重用，上报时实时写入）
+mini-spread:
+  log:
+    exposure:
+      max-size: 500
+      ttl-seconds: 604800
 
 mybatis-plus:
   configuration:
