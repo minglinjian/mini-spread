@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS t_video (
 CREATE TABLE IF NOT EXISTS t_login_log (
     id          BIGINT          NOT NULL AUTO_INCREMENT  COMMENT '日志ID',
     user_id     BIGINT          NOT NULL                 COMMENT '用户ID',
+    uuid        VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '设备UUID',
+    ip          VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '客户端IP',
     created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '登录时间',
     PRIMARY KEY (id),
     KEY idx_user_time (user_id, created_at)
@@ -63,6 +65,8 @@ CREATE TABLE IF NOT EXISTS t_login_log (
 CREATE TABLE IF NOT EXISTS t_refresh_log (
     id          BIGINT          NOT NULL AUTO_INCREMENT  COMMENT '日志ID',
     user_id     BIGINT          NOT NULL                 COMMENT '用户ID',
+    uuid        VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '设备UUID',
+    ip          VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '客户端IP',
     created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '下拉时间',
     PRIMARY KEY (id),
     KEY idx_user_time (user_id, created_at)
@@ -77,6 +81,8 @@ CREATE TABLE IF NOT EXISTS t_video_action_log (
     user_id     BIGINT          NOT NULL                 COMMENT '用户ID',
     video_id    BIGINT          NOT NULL                 COMMENT '视频ID',
     action      VARCHAR(32)     NOT NULL                 COMMENT '行为: exposure/play/like/share/fav/click',
+    uuid        VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '设备UUID',
+    ip          VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '客户端IP',
     created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '上报时间',
     PRIMARY KEY (id),
     KEY idx_video_action_time (video_id, action, created_at)

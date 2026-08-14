@@ -8,9 +8,11 @@
  *   api.call('POST', '/api/log/action', {userId, videoId, action})
  */
 const config = require('../config')
+const uuid = require('./uuid')
 
 /**
  * 通用请求方法
+ * 自动携带设备 UUID: GET 拼到 URL 参数，POST 放进 body
  * @param {string} method  HTTP 方法: GET | POST | PUT
  * @param {string} path    接口路径（含 /api/ 前缀）
  * @param {object} data    请求参数
@@ -18,10 +20,23 @@ const config = require('../config')
  */
 function call(method, path, data) {
   return new Promise((resolve, reject) => {
+    const deviceUuid = uuid.getUuid()
+
+    let url = config.baseUrl + path
+    let body = data
+
+    if (deviceUuid) {
+      if (method === 'GET') {
+        url += (path.indexOf('?') >= 0 ? '&' : '?') + 'uuid=' + deviceUuid
+      } else {
+        body = Object.assign({}, data, { uuid: deviceUuid })
+      }
+    }
+
     wx.request({
-      url: config.baseUrl + path,
+      url: url,
       method: method,
-      data: method === 'GET' ? undefined : data,
+      data: method === 'GET' ? undefined : body,
       timeout: config.requestTimeout || 10000,
       header: {
         'Content-Type': 'application/json'

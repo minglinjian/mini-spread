@@ -315,7 +315,7 @@ CSV: 标题,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | id | BIGINT PK | 自增主键 |
-| open_id | VARCHAR(64) UNIQUE | 微信 openId（学习项目模拟生成） |
+| open_id | VARCHAR(64) UNIQUE | 微信 openId（jscode2session 换取的真实 openId） |
 | nick_name | VARCHAR(64) | 昵称 |
 | avatar_url | VARCHAR(512) | 头像 |
 | created_at | DATETIME | 创建时间 |
@@ -354,6 +354,8 @@ CSV: 标题,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
 |------|------|------|
 | id | BIGINT PK | 自增主键 |
 | user_id | BIGINT | 用户 |
+| uuid | VARCHAR(64) | 设备UUID（小程序端首次启动生成并持久化） |
+| ip | VARCHAR(64) | 客户端IP（服务端从请求头解析） |
 | created_at | DATETIME | 登录时间 |
 
 索引：`idx_user_time (user_id, created_at)`
@@ -364,6 +366,8 @@ CSV: 标题,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
 |------|------|------|
 | id | BIGINT PK | 自增主键 |
 | user_id | BIGINT | 用户 |
+| uuid | VARCHAR(64) | 设备UUID |
+| ip | VARCHAR(64) | 客户端IP |
 | created_at | DATETIME | 下拉时间 |
 
 索引：`idx_user_time (user_id, created_at)`
@@ -376,6 +380,8 @@ CSV: 标题,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
 | user_id | BIGINT | 用户 |
 | video_id | BIGINT | 视频 |
 | action | VARCHAR(32) | exposure / play / like / share / fav / click |
+| uuid | VARCHAR(64) | 设备UUID |
+| ip | VARCHAR(64) | 客户端IP |
 | created_at | DATETIME | 上报时间 |
 
 索引：`idx_video_action_time (video_id, action, created_at)` — 供 job-service 定时聚合使用
@@ -390,19 +396,28 @@ CSV: 标题,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
 ```
 POST /api/user/login
 ```
-请求：`{ "code": "wx_login_code" }`
-响应：
+请求：`{ "code": "wx_login_code" }`（wx.login 的临时凭证，一次性、5 分钟有效；api.js 会自动附带 uuid 字段，服务端忽略）
+
+成功响应：
 ```json
 {
   "code": 200,
   "data": {
     "userId": 1,
-    "openId": "mock_abc123",
+    "openId": "oXXXX...",
     "isNew": true
   }
 }
 ```
-逻辑：接收微信 code，模拟解析为 openId，查 `t_user`。新用户自动注册入库，已有用户直接返回。
+
+失败响应：`{ "code": 500, "message": "微信登录失败: invalid code(40029)" }`
+
+逻辑：接收微信 code，服务端调微信 `jscode2session` 换取**真实 openId**（微信官方时序：openId 只能由服务端用 appid+secret 换取，客户端无任何 API 可直接获取），查 `t_user`。新用户自动注册入库，已有用户直接返回。
+
+- 超时可配：`wechat.connect-timeout`（默认 3s）/ `wechat.read-timeout`（默认 5s），环境变量 `WECHAT_CONNECT_TIMEOUT` / `WECHAT_READ_TIMEOUT` 覆盖
+- `WECHAT_APPID` / `WECHAT_SECRET` 通过环境变量注入，**secret 严禁入库**
+- `session_key` 不落日志、不落库、不回传
+- 常见错误码：40029（code 无效）、45011（频率限制）、40125（secret 错误）、41004（secret 缺失）
 
 ---
 
@@ -627,7 +642,8 @@ POST /api/log/action
 {
   "userId": 1,
   "videoId": 1,
-  "action": "play"
+  "action": "play",
+  "uuid": "设备UUID（小程序端首次启动生成并持久化）"
 }
 ```
 响应：`{ "code": 200 }`
@@ -637,6 +653,8 @@ POST /api/log/action
   - `login` → 写入 `t_login_log`
   - `refresh` → 写入 `t_refresh_log`
   - 其余 → 写入 `t_video_action_log`（含 videoId）
+- 服务端解析客户端真实 IP：`X-Forwarded-For` 首个地址 → `X-Real-IP` → `remoteAddr`（nginx 已配置透传）
+- `uuid`、`ip` 随日志写入三张表
 - `@Async` 异步写入。**仅写日志，不做任何计数或统计。**
 
 ---
@@ -699,14 +717,22 @@ job:
 
 ### 1. 用户服务 (8081)
 
+登录时序（微信官方：openId 只能由服务端换取）：
 ```
-UserController
-  POST /api/user/login
-    → UserService.login(code)
-      → openId = "mock_" + code 的哈希
-      → userMapper.selectOne(openId)
-      → null? → new User(openId) → insert → isNew=true
-      → return LoginResponse(userId, openId, isNew)
+小程序 wx.login() → code → POST /api/user/login → 服务端 jscode2session → 真实 openId
+```
+
+组件：
+```
+config/WechatProperties       # wechat.* 配置: appid/secret/超时（环境变量注入，带默认值）
+service/WechatService         # 调微信 jscode2session，RestTemplate 超时可配
+exception/WechatApiException  # 微信调用失败业务异常（code 无效/secret 错误/超时等）
+controller/UserController     # 凭证校验 + 业务错误返回 {code:500, message}
+service/UserServiceImpl
+  → WechatService.getOpenId(code)   ← 真实 openId
+  → userMapper.selectOne(openId)
+  → null? → new User(openId) → insert → isNew=true
+  → return LoginResponse(userId, openId, isNew)
 ```
 
 ### 2. 视频管理服务 (8082)
@@ -1010,27 +1036,52 @@ export default defineConfig({
 module.exports = {
   // 统一入口 — Nginx 反向代理后不再区分端口
   baseUrl: 'https://api.example.com',
+  // wx.request 超时（毫秒）
+  requestTimeout: 10000,
+  // 登录失败自动重试次数（每次重试前重新 wx.login 取新 code）
+  loginRetryCount: 2
 }
+```
+
+### utils/uuid.js（设备 UUID）
+
+```js
+// 首次启动生成设备 UUID 并持久化到 Storage（先判断已有，没有再生成）
+// ensureUuid(): 有则返回，无则生成 v4 风格 UUID 并 setStorageSync('deviceUuid')
+// getUuid():    读取已存储的 UUID
 ```
 
 ### utils/api.js
 
 ```js
 // 统一 call(method, path, data)
-const config = require('../config')
-
+// - 自动携带设备 UUID: GET 拼 URL 参数，POST 进 body（调用方零改动）
+// - wx.request 带 timeout（config.requestTimeout）
 function call(method, path, data) {
   return new Promise((resolve, reject) => {
-    wx.request({
-      url: config.baseUrl + path,
-      method: method,
-      data: method === 'GET' ? undefined : data,
-      header: { 'Content-Type': 'application/json' },
-      success: res => { /* ... */ },
-      fail: reject
-    })
+    const deviceUuid = uuid.getUuid()
+    let url = config.baseUrl + path
+    let body = data
+    if (deviceUuid) {
+      if (method === 'GET') url += (path.indexOf('?') >= 0 ? '&' : '?') + 'uuid=' + deviceUuid
+      else body = Object.assign({}, data, { uuid: deviceUuid })
+    }
+    wx.request({ url, method, data: method === 'GET' ? undefined : body, timeout: ... })
   })
 }
+```
+
+### app.js（启动 + 登录流程）
+
+```js
+onLaunch:
+  1. uuid.ensureUuid()                        // 确保设备 UUID 存在（含缓存 userId 的冷启动路径）
+  2. 查缓存 userId → 命中则直接恢复（跳过登录，不产生登录日志）
+  3. 未命中 → startLogin():
+       wx.login → code → POST /api/user/login
+       成功: 存 userId + reporter.report(userId, null, 'login')   // 写 t_login_log
+       失败: 按 loginRetryCount 重试（每次重试前重新 wx.login 取新 code，code 一次性）
+             重试耗尽 → toast 提示
 ```
 
 ### utils/reporter.js
@@ -1038,7 +1089,8 @@ function call(method, path, data) {
 ```js
 function report(userId, videoId, action) {
   // login/refresh 与视频无关，videoId 传 null
-  api.callLog('POST', '/api/log/action', { userId, videoId: videoId || 0, action })
+  // uuid 由 api.js 自动携带，无需手动传
+  api.call('POST', '/api/log/action', { userId, videoId: videoId || 0, action })
 }
 ```
 
@@ -1047,7 +1099,7 @@ function report(userId, videoId, action) {
 | 文件 | 职责 |
 |------|------|
 | `pages/index` | swiper 纵向视频流，下拉刷新，触底加载，切换时上报曝光 |
-| `components/video-card` | `<video>` 播放、封面切换、进度条 |
+| `components/video-card` | 播放/暂停切换（抖音式：暂停居中 ▶、点画面暂停）、封面、拖拽进度条 + 时间显示（seek）、标题两行省略 + 底部渐变遮罩 |
 | `components/action-bar` | 点赞/收藏/分享 按钮 + 上报 |
 
 ### 核心交互的 API 调用映射
@@ -1055,7 +1107,7 @@ function report(userId, videoId, action) {
 | 操作 | 调用 |
 |------|------|
 | 登录 | `api.call('POST', '/api/user/login', {code})` + `reporter.report(userId, null, 'login')` |
-| 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...')` |
+| 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...')`（api.js 自动附 uuid，后端占位未使用） |
 | 滑动曝光 | `reporter.report(userId, videoId, 'exposure')` |
 | 下拉刷新 | `reporter.report(userId, null, 'refresh')` |
 | 点赞/收藏/分享/播放 | `reporter.report(userId, videoId, action)` |
@@ -1066,21 +1118,24 @@ function report(userId, videoId, action) {
 
 ```
 1. 小程序启动
+   ensureUuid（首次启动生成设备 UUID 并持久化到 Storage）
    wx.login → 用户服务 :8081 POST /api/user/login
+     → 服务端调 jscode2session → 真实 openId
      → 新用户 INSERT t_user → 返回 userId + isNew
+     → 上报 login 日志（t_login_log，含 uuid/ip）
 
 2. 进入首页
-   视频推荐服务 :8083 GET /api/video/recommend
+   视频推荐服务 :8083 GET /api/video/recommend（api.js 自动附 uuid，后端占位未使用）
      → Redis SMEMBERS user:history:{userId} → 已下发视频ID
      → SELECT t_video WHERE id NOT IN (...) AND status=1
      → Redis SADD user:history:{userId} + EXPIRE 24h
      → 返回列表（视频/封面 URL 指向 CDN）
 
 3. 用户行为上报
-   日志服务 :8084 POST /api/log/action
-     → action="login"  → INSERT t_login_log
-     → action="refresh" → INSERT t_refresh_log
-     → 其他(action+videoId) → INSERT t_video_action_log
+   日志服务 :8084 POST /api/log/action（携带 uuid；服务端解析客户端真实 IP）
+     → action="login"  → INSERT t_login_log（uuid, ip）
+     → action="refresh" → INSERT t_refresh_log（uuid, ip）
+     → 其他(action+videoId) → INSERT t_video_action_log（uuid, ip）
 
 4. 管理员登录
    管理后台 → :8082 POST /api/admin/login → 返回 JWT token
@@ -1099,11 +1154,10 @@ function report(userId, videoId, action) {
    @Scheduled 每 5 分钟
      → SELECT t_video_action_log 聚合
      → UPDATE t_video 各计数
-     → Redis ZADD video:popular（供推荐服务读取）
+     → Redis ZADD video:popular（供推荐服务召回读取）
 
-7. 热门视频查询
-   视频推荐服务 :8083 GET /api/video/popular
-     → Redis ZREVRANGE video:popular → 降级 MySQL
+7. 热门候选池（job-service 维护，推荐服务召回读取）
+   video:popular ZSet（top 100）→ 推荐服务召回策略直接读 ZSet，无独立热门接口
 ```
 
 ---

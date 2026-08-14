@@ -10,6 +10,8 @@
  */
 const config = require('./config')
 const api = require('./utils/api')
+const reporter = require('./utils/reporter')
+const uuid = require('./utils/uuid')
 
 App({
   globalData: {
@@ -18,6 +20,9 @@ App({
   },
 
   onLaunch() {
+    // 确保设备 UUID 存在（首次生成，之后复用），后端日志用其标识设备
+    uuid.ensureUuid()
+
     // 先从本地缓存获取 userId（避免重复登录）
     const cachedUserId = wx.getStorageSync('userId')
     if (cachedUserId) {
@@ -75,6 +80,9 @@ App({
         this.globalData.userId = data.userId
         wx.setStorageSync('userId', data.userId)
         console.log('登录成功: userId=' + data.userId + ', isNew=' + data.isNew)
+
+        // 上报登录日志（t_login_log）
+        reporter.report(data.userId, null, 'login')
       })
       .catch(err => {
         console.error('登录失败:', err)

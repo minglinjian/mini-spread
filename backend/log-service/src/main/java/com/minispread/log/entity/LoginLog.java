@@ -22,9 +22,21 @@ public class LoginLog {
 
     private Long userId;
 
+    /**
+     * 设备UUID（小程序端首次启动生成并持久化）
+     */
+    private String uuid;
+
+    /**
+     * 客户端IP（服务端从请求头解析）
+     */
+    private String ip;
+
     private LocalDateTime createdAt;
 
-    public LoginLog(Long userId) {
+    public LoginLog(Long userId, String uuid, String ip) {
         this.userId = userId;
+        this.uuid = uuid;
+        this.ip = ip;
     }
 }

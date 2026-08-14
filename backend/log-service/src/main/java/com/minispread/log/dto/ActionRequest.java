@@ -26,4 +26,9 @@ public class ActionRequest {
      * - exposure/play/like/share/fav/click → t_video_action_log
      */
     private String action;
+
+    /**
+     * 设备UUID（小程序端首次启动生成并持久化，标识设备）
+     */
+    private String uuid;
 }

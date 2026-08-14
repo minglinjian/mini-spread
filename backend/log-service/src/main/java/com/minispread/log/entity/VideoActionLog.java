@@ -30,11 +30,23 @@ public class VideoActionLog {
      */
     private String action;
 
+    /**
+     * 设备UUID（小程序端首次启动生成并持久化）
+     */
+    private String uuid;
+
+    /**
+     * 客户端IP（服务端从请求头解析）
+     */
+    private String ip;
+
     private LocalDateTime createdAt;
 
-    public VideoActionLog(Long userId, Long videoId, String action) {
+    public VideoActionLog(Long userId, Long videoId, String action, String uuid, String ip) {
         this.userId = userId;
         this.videoId = videoId;
         this.action = action;
+        this.uuid = uuid;
+        this.ip = ip;
     }
 }

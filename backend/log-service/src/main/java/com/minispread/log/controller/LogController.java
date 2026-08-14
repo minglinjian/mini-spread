@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import javax.servlet.http.HttpServletRequest;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -37,13 +38,38 @@ public class LogController {
      *   click    — 点击
      */
     @PostMapping("/action")
-    public ResponseEntity<Map<String, Object>> report(@RequestBody ActionRequest request) {
+    public ResponseEntity<Map<String, Object>> report(@RequestBody ActionRequest request,
+                                                      HttpServletRequest httpRequest) {
+        // 解析客户端真实 IP（nginx 已配置 X-Forwarded-For / X-Real-IP 透传）
+        String ip = resolveClientIp(httpRequest);
+
         // 异步写入，立即返回
-        logService.process(request.getUserId(), request.getVideoId(), request.getAction());
+        logService.process(request.getUserId(), request.getVideoId(), request.getAction(),
+                request.getUuid(), ip);
 
         Map<String, Object> result = new HashMap<>();
         result.put("code", 200);
         result.put("data", null);
         return ResponseEntity.ok(result);
+    }
+
+    /**
+     * 解析客户端真实 IP
+     * 优先级: X-Forwarded-For 第一个地址 → X-Real-IP → 直连地址
+     * X-Forwarded-For 是链式头，如 "1.2.3.4, 10.0.0.2"，第一个是客户端真实地址
+     */
+    private String resolveClientIp(HttpServletRequest request) {
+        String ip = request.getHeader("X-Forwarded-For");
+        if (ip != null && !ip.isEmpty()) {
+            int comma = ip.indexOf(',');
+            return comma > 0 ? ip.substring(0, comma).trim() : ip.trim();
+        }
+
+        ip = request.getHeader("X-Real-IP");
+        if (ip != null && !ip.isEmpty()) {
+            return ip.trim();
+        }
+
+        return request.getRemoteAddr();
     }
 }
