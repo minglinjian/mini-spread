@@ -8,11 +8,12 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 视频实体（只读） — 映射 t_video 表
+ * 视频实体（只读） — 映射 t_video_info 表
+ * 计数来自 t_video_stat（LEFT JOIN 填充，无统计行时为 0）
  * 推荐服务只查询，不修改
  */
 @Data
-@TableName("t_video")
+@TableName("t_video_info")
 public class Video {
 
     @TableId(type = IdType.AUTO)
@@ -22,16 +23,20 @@ public class Video {
 
     private String coverPath;
 
-    private String filePath;
+    private String videoPath;
 
     private Integer duration;
 
+    /** 点赞数 — JOIN t_video_stat 填充 */
     private Integer likeCount;
 
+    /** 分享数 — JOIN t_video_stat 填充 */
     private Integer shareCount;
 
+    /** 收藏数 — JOIN t_video_stat 填充 */
     private Integer favCount;
 
+    /** 播放数 — JOIN t_video_stat 填充 */
     private Integer playCount;
 
     private Integer status;

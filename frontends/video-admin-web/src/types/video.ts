@@ -3,14 +3,13 @@ export interface Video {
   title: string;
   coverPath: string;
   coverUrl: string;
-  filePath: string;
+  videoPath: string;
   videoUrl: string;
+  cate: string; // 分类ID（离线映射）
+  keyword: string; // 关键词，逗号分隔
+  tags: string; // 标签，逗号分隔
   duration: number;
-  likeCount: number;
-  shareCount: number;
-  favCount: number;
-  playCount: number;
-  status: number; // 1-正常 0-下架
+  status: number; // 1-已发布 0-未上架
   createdAt: string;
   updatedAt: string;
 }

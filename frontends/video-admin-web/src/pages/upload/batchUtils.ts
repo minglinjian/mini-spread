@@ -3,13 +3,16 @@
 export interface ParsedRow {
   key: number;
   title: string;
+  cate: string;
+  keyword: string;
+  tags: string;
   coverPath: string;
   videoPath: string;
 }
 
 /**
  * 解析 CSV 文本（处理双引号包裹的逗号）
- * 每行 3 列：标题,封面路径,视频路径
+ * 每行 6 列：标题,分类,关键词,标签,封面路径,视频路径
  * key 为 CSV 文件中的原始行号（跳过空行但保留行号，方便对照文件定位）
  */
 export function parseCSV(text: string): ParsedRow[] {
@@ -38,8 +41,11 @@ export function parseCSV(text: string): ParsedRow[] {
       return {
         key: num,
         title: parts[0] || '',
-        coverPath: parts[1] || '',
-        videoPath: parts[2] || '',
+        cate: parts[1] || '',
+        keyword: parts[2] || '',
+        tags: parts[3] || '',
+        coverPath: parts[4] || '',
+        videoPath: parts[5] || '',
       };
     });
 }

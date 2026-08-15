@@ -15,6 +15,7 @@ export default function VideoListPage() {
   const [page, setPage] = useState(1);
   const [searchId, setSearchId] = useState<number | undefined>(undefined);
   const [searchTitle, setSearchTitle] = useState('');
+  const [cateFilter, setCateFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<number | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -22,42 +23,46 @@ export default function VideoListPage() {
   const [videoModalOpen, setVideoModalOpen] = useState(false);
   const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
 
-  const fetchData = useCallback(async (p: number, id?: number, tl?: string, st?: number) => {
-    setLoading(true);
-    try {
-      const res = await listVideos(p, 10, id, tl, st);
-      setData(res.records);
-      setTotal(res.total);
-      setPage(res.page);
-    } catch {
-      // error handled in interceptor
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const fetchData = useCallback(
+    async (p: number, id?: number, tl?: string, ct?: string, st?: number) => {
+      setLoading(true);
+      try {
+        const res = await listVideos(p, 10, id, tl, st, ct);
+        setData(res.records);
+        setTotal(res.total);
+        setPage(res.page);
+      } catch {
+        // error handled in interceptor
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
-    fetchData(1, undefined, '', undefined);
+    fetchData(1, undefined, '', '', undefined);
   }, [fetchData]);
 
   const handleSearch = () => {
-    fetchData(1, searchId, searchTitle, statusFilter);
+    fetchData(1, searchId, searchTitle, cateFilter, statusFilter);
   };
 
   const handleReset = () => {
     setSearchId(undefined);
     setSearchTitle('');
+    setCateFilter('');
     setStatusFilter(undefined);
-    fetchData(1, undefined, '', undefined);
+    fetchData(1, undefined, '', '', undefined);
   };
 
   const handleStatusChange = (value: number | undefined) => {
     setStatusFilter(value);
-    fetchData(1, searchId, searchTitle, value);
+    fetchData(1, searchId, searchTitle, cateFilter, value);
   };
 
   const handlePageChange = (p: number) => {
-    fetchData(p, searchId, searchTitle, statusFilter);
+    fetchData(p, searchId, searchTitle, cateFilter, statusFilter);
   };
 
   const handleOffline = (video: Video) => {
@@ -69,7 +74,7 @@ export default function VideoListPage() {
       onOk: async () => {
         await offlineVideo(video.id);
         message.success('下架成功');
-        fetchData(page, searchId, searchTitle, statusFilter);
+        fetchData(page, searchId, searchTitle, cateFilter, statusFilter);
       },
     });
   };
@@ -83,7 +88,7 @@ export default function VideoListPage() {
       onOk: async () => {
         await publishVideo(video.id);
         message.success('发布成功');
-        fetchData(page, searchId, searchTitle, statusFilter);
+        fetchData(page, searchId, searchTitle, cateFilter, statusFilter);
       },
     });
   };
@@ -108,6 +113,24 @@ export default function VideoListPage() {
       title: '标题',
       dataIndex: 'title',
       width: 200,
+      ellipsis: true,
+    },
+    {
+      title: '分类',
+      dataIndex: 'cate',
+      width: 90,
+      ellipsis: true,
+    },
+    {
+      title: '关键词',
+      dataIndex: 'keyword',
+      width: 140,
+      ellipsis: true,
+    },
+    {
+      title: '标签',
+      dataIndex: 'tags',
+      width: 140,
       ellipsis: true,
     },
     {
@@ -150,7 +173,7 @@ export default function VideoListPage() {
         status === 1 ? (
           <Tag color="green">已发布</Tag>
         ) : (
-          <Tag color="red">已下架</Tag>
+          <Tag color="orange">未上架</Tag>
         ),
     },
     {
@@ -211,6 +234,14 @@ export default function VideoListPage() {
             prefix={<SearchOutlined />}
             allowClear
           />
+          <Input
+            placeholder="分类ID（精确匹配）"
+            value={cateFilter}
+            onChange={(e) => setCateFilter(e.target.value)}
+            onPressEnter={handleSearch}
+            style={{ width: 160 }}
+            allowClear
+          />
           <Select
             placeholder="全部状态"
             value={statusFilter}
@@ -219,7 +250,7 @@ export default function VideoListPage() {
             style={{ width: 120 }}
             options={[
               { value: 1, label: '已发布' },
-              { value: 0, label: '已下架' },
+              { value: 0, label: '未上架' },
             ]}
           />
           <Button type="primary" onClick={handleSearch}>
@@ -251,7 +282,7 @@ export default function VideoListPage() {
         open={editModalOpen}
         video={editingVideo}
         onClose={() => setEditModalOpen(false)}
-        onSuccess={() => fetchData(page, searchId, searchTitle, statusFilter)}
+        onSuccess={() => fetchData(page, searchId, searchTitle, cateFilter, statusFilter)}
       />
 
       <Modal

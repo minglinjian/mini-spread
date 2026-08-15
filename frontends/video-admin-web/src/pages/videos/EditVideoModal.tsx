@@ -19,7 +19,12 @@ export default function EditVideoModal({ open, video, onClose, onSuccess }: Prop
 
   useEffect(() => {
     if (open && video) {
-      form.setFieldsValue({ title: video.title });
+      form.setFieldsValue({
+        title: video.title,
+        cate: video.cate,
+        keyword: video.keyword,
+        tags: video.tags,
+      });
       setPreviewUrl(video.coverUrl);
       setCoverFile(null);
     }
@@ -28,17 +33,23 @@ export default function EditVideoModal({ open, video, onClose, onSuccess }: Prop
   const handleSubmit = async () => {
     if (!video) return;
 
-    // 验证至少有一个改动
-    const title = form.getFieldValue('title');
-    if (!title?.trim() && !coverFile) {
-      message.warning('请至少修改标题或封面');
+    // 表单全量提交：title/cate/keyword/tags 总是发送当前值（新字段允许清空）
+    const title = (form.getFieldValue('title') ?? '').trim();
+    if (!title) {
+      message.warning('请输入标题');
       return;
     }
 
     setLoading(true);
     try {
-      const changedTitle = title !== video.title ? title : undefined;
-      await updateVideo(video.id, changedTitle, coverFile || undefined);
+      await updateVideo(
+        video.id,
+        title,
+        coverFile || undefined,
+        form.getFieldValue('cate'),
+        form.getFieldValue('keyword'),
+        form.getFieldValue('tags')
+      );
       message.success('修改成功');
       onSuccess();
       onClose();
@@ -86,8 +97,21 @@ export default function EditVideoModal({ open, video, onClose, onSuccess }: Prop
       destroyOnClose
     >
       <Form form={form} layout="vertical">
-        <Form.Item name="title" label="标题">
-          <Input placeholder="输入新标题" />
+        <Form.Item
+          name="title"
+          label="标题"
+          rules={[{ required: true, message: '请输入视频标题' }]}
+        >
+          <Input placeholder="输入标题" />
+        </Form.Item>
+        <Form.Item name="cate" label="分类ID">
+          <Input placeholder="输入分类ID（离线映射，可选）" />
+        </Form.Item>
+        <Form.Item name="keyword" label="关键词">
+          <Input placeholder="输入关键词，逗号分隔（可选）" />
+        </Form.Item>
+        <Form.Item name="tags" label="标签">
+          <Input placeholder="输入标签，逗号分隔（可选）" />
         </Form.Item>
         <Form.Item label="封面">
           <div style={{ marginBottom: 8 }}>

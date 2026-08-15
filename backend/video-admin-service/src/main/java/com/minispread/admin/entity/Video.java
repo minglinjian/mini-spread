@@ -10,10 +10,10 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 视频实体 — 映射 t_video 表
+ * 视频实体 — 映射 t_video_info 表
  */
 @Data
-@TableName("t_video")
+@TableName("t_video_info")
 public class Video {
 
     /**
@@ -35,7 +35,22 @@ public class Video {
     /**
      * 视频文件 COS key
      */
-    private String filePath;
+    private String videoPath;
+
+    /**
+     * 分类ID（离线映射，只存ID不做校验）
+     */
+    private String cate;
+
+    /**
+     * 关键词，逗号分隔
+     */
+    private String keyword;
+
+    /**
+     * 标签，逗号分隔
+     */
+    private String tags;
 
     /**
      * 视频时长（秒）
@@ -43,27 +58,7 @@ public class Video {
     private Integer duration;
 
     /**
-     * 点赞数（定时任务聚合）
-     */
-    private Integer likeCount;
-
-    /**
-     * 分享数（定时任务聚合）
-     */
-    private Integer shareCount;
-
-    /**
-     * 收藏数（定时任务聚合）
-     */
-    private Integer favCount;
-
-    /**
-     * 播放数（定时任务聚合）
-     */
-    private Integer playCount;
-
-    /**
-     * 状态: 1-正常 0-下架
+     * 状态: 1-已发布 0-未上架
      */
     private Integer status;
 

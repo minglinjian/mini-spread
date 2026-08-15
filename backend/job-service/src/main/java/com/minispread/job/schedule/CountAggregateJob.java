@@ -16,8 +16,8 @@ import java.util.Map;
  *
  * 每 5 分钟执行一次:
  * 1. 从 t_video_action_log 聚合 play/like/share/fav 计数
- * 2. 批量更新 t_video 对应计数字段
- * 3. 按 play_count 重建 Redis 热门 ZSet
+ * 2. upsert 写入 t_video_stat 对应计数字段
+ * 3. JOIN t_video_info/t_video_stat 按 play_count 重建 Redis 热门 ZSet
  *
  * 说明: 计数是最终一致性的，有 5 分钟延迟
  */
@@ -61,7 +61,7 @@ public class CountAggregateJob {
                         .merge(action, cnt, Integer::sum);
             }
 
-            // 3. 批量更新 t_video 计数
+            // 3. upsert 写入 t_video_stat（EXISTS 门控跳过不存在于 t_video_info 的视频，避免孤儿行；新视频可能无统计行，纯 UPDATE 会漏写）
             for (Map.Entry<Long, Map<String, Integer>> entry : videoStats.entrySet()) {
                 Long videoId = entry.getKey();
                 Map<String, Integer> stats = entry.getValue();
@@ -72,13 +72,24 @@ public class CountAggregateJob {
                 int plays = stats.getOrDefault("play", 0);
 
                 jdbcTemplate.update(
-                        "UPDATE t_video SET like_count = ?, share_count = ?, fav_count = ?, play_count = ? WHERE id = ?",
-                        likes, shares, favs, plays, videoId);
+                        "INSERT INTO t_video_stat (id, like_count, share_count, fav_count, play_count) " +
+                                "SELECT ?, ?, ?, ?, ? " +
+                                "WHERE EXISTS (SELECT 1 FROM t_video_info i WHERE i.id = ?) " +
+                                "ON DUPLICATE KEY UPDATE " +
+                                "like_count = VALUES(like_count), " +
+                                "share_count = VALUES(share_count), " +
+                                "fav_count = VALUES(fav_count), " +
+                                "play_count = VALUES(play_count)",
+                        videoId, likes, shares, favs, plays, videoId);
             }
 
-            // 4. 重建 Redis 热门 ZSet（按 play_count 排序）
+            // 4. 重建 Redis 热门 ZSet（按 play_count 排序，只取已发布视频）
             List<Map<String, Object>> hotList = jdbcTemplate.queryForList(
-                    "SELECT id, play_count FROM t_video WHERE status = 1 ORDER BY play_count DESC LIMIT 100");
+                    "SELECT v.id, COALESCE(s.play_count, 0) AS play_count " +
+                            "FROM t_video_info v " +
+                            "LEFT JOIN t_video_stat s ON v.id = s.id " +
+                            "WHERE v.status = 1 " +
+                            "ORDER BY play_count DESC LIMIT 100");
 
             Map<Long, Double> scores = new HashMap<>();
             for (Map<String, Object> row : hotList) {

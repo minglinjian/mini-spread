@@ -30,12 +30,16 @@ import java.util.UUID;
 
 /**
  * 视频管理服务实现
- * 负责视频的上传、修改、下架、发布、分页列表，以及文件落盘
+ * 负责视频的上传、修改、下架、发布、分页列表
+ * 上传的 status 默认 0（未上架），人工审核后通过发布接口上架
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class VideoAdminServiceImpl implements VideoAdminService {
+
+    /** 上传默认状态：未上架（人工审核后发布） */
+    private static final int STATUS_UNPUBLISHED = 0;
 
     private final VideoMapper videoMapper;
     private final CosStorageService cosStorageService;
@@ -63,52 +67,53 @@ public class VideoAdminServiceImpl implements VideoAdminService {
 
     /**
      * 保存视频记录 — 前端直传 COS 完成后保存元数据
+     * status 默认 0（未上架），人工审核后手动发布
      */
     @Override
-    public Video saveVideo(String title, String videoKey, String coverKey) {
+    public Video saveVideo(String title, String cate, String keyword, String tags, String videoKey, String coverKey) {
         Video video = new Video();
         video.setTitle(title);
-        video.setFilePath(videoKey);
+        video.setCate(trimToEmpty(cate));
+        video.setKeyword(trimToEmpty(keyword));
+        video.setTags(trimToEmpty(tags));
+        video.setVideoPath(videoKey);
         video.setCoverPath(coverKey);
         video.setDuration(0);
-        video.setStatus(1);
+        video.setStatus(STATUS_UNPUBLISHED);
 
         videoMapper.insert(video);
-        log.info("视频记录保存成功: id={}, title={}, videoKey={}", video.getId(), title, videoKey);
+        log.info("视频记录保存成功: id={}, title={}, cate={}, status={}",
+                video.getId(), title, video.getCate(), video.getStatus());
         return video;
     }
 
     /**
-     * 修改视频 — 合并标题和封面修改
-     * title 和 coverFile 至少一个不为空
+     * 修改视频 — 表单全量覆盖 title/cate/keyword/tags，coverFile 可选（不传不换封面）
      */
     @Override
-    public Video update(Long id, String title, MultipartFile coverFile) {
+    public Video update(Long id, String title, String cate, String keyword, String tags, MultipartFile coverFile) {
         Video video = videoMapper.selectById(id);
         if (video == null) {
             throw new RuntimeException("视频不存在: id=" + id);
         }
 
-        boolean changed = false;
-
-        if (title != null && !title.trim().isEmpty()) {
-            video.setTitle(title.trim());
-            changed = true;
+        if (title == null || title.trim().isEmpty()) {
+            throw new RuntimeException("标题不能为空");
         }
+
+        video.setTitle(title.trim());
+        video.setCate(trimToEmpty(cate));
+        video.setKeyword(trimToEmpty(keyword));
+        video.setTags(trimToEmpty(tags));
 
         if (coverFile != null && !coverFile.isEmpty()) {
             try {
                 String coverPath = cosStorageService.saveCover(coverFile);
                 video.setCoverPath(coverPath);
-                changed = true;
             } catch (IOException e) {
                 log.error("封面更新失败", e);
                 throw new RuntimeException("封面更新失败: " + e.getMessage());
             }
-        }
-
-        if (!changed) {
-            throw new RuntimeException("至少需要提供标题或封面文件");
         }
 
         video.setUpdatedAt(LocalDateTime.now());
@@ -148,21 +153,22 @@ public class VideoAdminServiceImpl implements VideoAdminService {
     }
 
     /**
-     * 分页查询视频列表（支持搜索）
+     * 分页查询视频列表（支持 ID 精确匹配、标题模糊搜索、分类精确匹配、状态过滤）
      */
     @Override
-    public Map<String, Object> listVideos(int page, int size, Long id, String title, Integer status) {
+    public Map<String, Object> listVideos(int page, int size, Long id, String title, String cate, Integer status) {
         String tl = (title != null && !title.trim().isEmpty()) ? title.trim() : null;
+        String cl = (cate != null && !cate.trim().isEmpty()) ? cate.trim() : null;
 
         long offset = (long) (page - 1) * size;
-        List<Video> records = videoMapper.selectPageWithSearch(id, tl, status, offset, size);
-        long total = videoMapper.countWithSearch(id, tl, status);
+        List<Video> records = videoMapper.selectPageWithSearch(id, tl, cl, status, offset, size);
+        long total = videoMapper.countWithSearch(id, tl, cl, status);
 
         // 组装 CDN URL（CDN 回源鉴权访问私有 bucket）
         String cdn = cosConfig.getCdnDomain();
         for (Video v : records) {
             v.setCoverUrl(cdn + "/" + v.getCoverPath());
-            v.setVideoUrl(cdn + "/" + v.getFilePath());
+            v.setVideoUrl(cdn + "/" + v.getVideoPath());
         }
 
         Map<String, Object> result = new HashMap<>();
@@ -174,7 +180,8 @@ public class VideoAdminServiceImpl implements VideoAdminService {
     }
 
     /**
-     * 批量上传视频 — 解析 CSV，从 HTTP(S) URL 下载文件上传到 COS 并入库
+     * 批量上传视频 — 解析 CSV（6 列），从 HTTP(S) URL 下载文件上传到 COS 并入库
+     * CSV 每行: 标题,分类,关键词,标签,封面URL,视频URL；入库 status=0
      */
     @Override
     public BatchUploadResult batchUpload(MultipartFile file) {
@@ -191,14 +198,18 @@ public class VideoAdminServiceImpl implements VideoAdminService {
                 if (line.isEmpty()) continue;
 
                 String[] parts = parseCSVLine(line);
-                if (parts.length < 3) {
-                    result.addFailure(lineNumber, "", "格式错误：需要 3 列（标题,封面URL,视频URL），实际 " + parts.length + " 列");
+                if (parts.length < 6) {
+                    result.addFailure(lineNumber, "",
+                            "格式错误：需要 6 列（标题,分类,关键词,标签,封面URL,视频URL），实际 " + parts.length + " 列");
                     continue;
                 }
 
                 String title = parts[0].trim();
-                String coverPath = parts[1].trim();
-                String videoPath = parts[2].trim();
+                String cate = parts[1].trim();
+                String keyword = parts[2].trim();
+                String tags = parts[3].trim();
+                String coverPath = parts[4].trim();
+                String videoPath = parts[5].trim();
 
                 if (title.isEmpty()) {
                     result.addFailure(lineNumber, "", "标题为空");
@@ -218,14 +229,17 @@ public class VideoAdminServiceImpl implements VideoAdminService {
 
                     Video video = new Video();
                     video.setTitle(title);
+                    video.setCate(cate);
+                    video.setKeyword(keyword);
+                    video.setTags(tags);
                     video.setCoverPath(coverKey);
-                    video.setFilePath(videoKey);
+                    video.setVideoPath(videoKey);
                     video.setDuration(0);
-                    video.setStatus(1);
+                    video.setStatus(STATUS_UNPUBLISHED);
                     videoMapper.insert(video);
 
                     result.setSuccess(result.getSuccess() + 1);
-                    log.info("批量上传成功 [行{}]: title={}", lineNumber, title);
+                    log.info("批量上传成功 [行{}]: title={}, cate={}", lineNumber, title, cate);
                 } catch (Exception e) {
                     // 清理本行已上传的 COS 对象，避免孤儿文件
                     cleanupCosObject(coverKey);
@@ -241,6 +255,13 @@ public class VideoAdminServiceImpl implements VideoAdminService {
 
         result.setTotal(lineNumber);
         return result;
+    }
+
+    /**
+     * null 归一化为空串，避免 DB 写入 null
+     */
+    private String trimToEmpty(String value) {
+        return value == null ? "" : value.trim();
     }
 
     /**

@@ -6,7 +6,7 @@ import lombok.Data;
 
 /**
  * 视频视图对象 — 返回给前端的视频数据
- * 本地路径转为完整 URL
+ * 本地路径转为完整 URL；响应字段与旧版完全一致（含计数，不含 cate/keyword/tags）
  */
 @Data
 @AllArgsConstructor
@@ -30,7 +30,7 @@ public class VideoVO {
                 video.getId(),
                 video.getTitle(),
                 cdnDomain + "/" + video.getCoverPath(),
-                cdnDomain + "/" + video.getFilePath(),
+                cdnDomain + "/" + video.getVideoPath(),
                 video.getDuration(),
                 video.getLikeCount(),
                 video.getShareCount(),

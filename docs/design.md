@@ -78,7 +78,7 @@
 
 job-service 内部:
   @Scheduled 定时任务 ──► 聚合 t_video_action_log
-                       ──► 更新 t_video 计数
+                       ──► 更新 t_video_stat 计数
                        ──► 写入 Redis video:popular
 ```
 
@@ -89,10 +89,10 @@ job-service 内部:
 | 服务 | 端口 | 职责 | 拥有数据表 |
 |------|------|------|-----------|
 | **用户服务** | 8081 | 用户登录、注册、新用户判断 | `t_user` |
-| **视频管理服务** | 8082 | 上传、下架、发布、修改、分页列表搜索、JWT 登录认证 | `t_video` |
+| **视频管理服务** | 8082 | 上传、下架、发布、修改、分页列表搜索、JWT 登录认证 | `t_video_info` |
 | **视频推荐服务** | 8083 | 个性化推荐（召回只读 Redis + ID 补全读 MySQL）、曝光/下发 ZSet 双通道去重过滤 | — |
 | **日志服务** | 8084 | 行为日志接收、异步写入；曝光额外实时写 Redis ZSet（不计数不统计） | `t_login_log`, `t_refresh_log`, `t_video_action_log` |
-| **定时任务服务** | 8085 | 定时聚合 t_video_action_log → 更新计数 → 写 Redis 热门 ZSet | — |
+| **定时任务服务** | 8085 | 定时聚合 t_video_action_log → upsert t_video_stat 计数 → 写 Redis 热门 ZSet | `t_video_stat` |
 
 ---
 
@@ -293,7 +293,7 @@ openssl req -x509 -newkey rsa:2048 \
 - 行级失败不阻塞其它行，页面显示每行状态，失败原因打印 `console.error`
 
 ```
-CSV: 标题,covers/001.jpg,videos/001.mp4
+CSV: 标题,分类,关键词,标签,covers/001.jpg,videos/001.mp4
 ```
 
 #### 模式 B：网络地址（后端下载）
@@ -304,7 +304,7 @@ CSV: 标题,covers/001.jpg,videos/001.mp4
 - `uploadToCos` 校验响应码非 200 直接报错（Java 8 的 `HttpURLConnection` 不跟随 http→https 跨协议重定向，跳转会把 301 页当文件内容上传）
 
 ```
-CSV: 标题,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
+CSV: 标题,分类,关键词,标签,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
 ```
 
 ---
@@ -321,22 +321,36 @@ CSV: 标题,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
 | avatar_url | VARCHAR(512) | 头像 |
 | created_at | DATETIME | 创建时间 |
 
-### 视频表 `t_video` — 视频管理服务管理
+### 视频信息表 `t_video_info` — 视频管理服务管理
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | id | BIGINT PK | 自增主键 |
 | title | VARCHAR(128) | 标题 |
 | cover_path | VARCHAR(512) | 封面图 COS Key |
-| file_path | VARCHAR(512) | 视频文件 COS Key |
+| video_path | VARCHAR(512) | 视频文件 COS Key |
+| cate | VARCHAR(32) | 分类ID（离线映射，只存ID不做校验） |
+| keyword | VARCHAR(256) | 关键词，逗号分隔 |
+| tags | VARCHAR(256) | 标签，逗号分隔 |
+| status | TINYINT DEFAULT 0 | 1-已发布 0-未上架（上传默认 0，人工审核后手动发布） |
 | duration | INT DEFAULT 0 | 时长（秒） |
+| created_at | DATETIME | 创建时间 |
+| updated_at | DATETIME | 最后更新时间 |
+
+索引：`idx_status (status)`、`idx_cate (cate)`
+
+### 视频计数表 `t_video_stat` — job-service 管理
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| id | BIGINT PK | 视频ID（对应 t_video_info.id，非自增） |
 | like_count | INT DEFAULT 0 | 点赞数（job-service 定时聚合） |
 | share_count | INT DEFAULT 0 | 分享数（job-service 定时聚合） |
 | fav_count | INT DEFAULT 0 | 收藏数（job-service 定时聚合） |
 | play_count | INT DEFAULT 0 | 播放数（job-service 定时聚合） |
-| status | TINYINT DEFAULT 1 | 1-已发布 0-已下架 |
-| created_at | DATETIME | 创建时间 |
-| updated_at | DATETIME | 最后更新时间 |
+| updated_at | DATETIME | 最后聚合时间 |
+
+> 旧 `t_video` 表已废弃（迁移至 t_video_info + t_video_stat，待手动删除），数据不迁移。
 
 ### 推荐去重数据（Redis ZSet，时间倒排）
 
@@ -482,10 +496,10 @@ Content-Type: application/json
 POST /api/admin/video/save
 Content-Type: application/json
 
-请求: { "title": "...", "videoKey": "videos/uuid.mp4", "coverKey": "covers/uuid.jpg" }
+请求: { "title": "...", "cate": "food", "keyword": "养生,食疗", "tags": "美食,健康", "videoKey": "videos/uuid.mp4", "coverKey": "covers/uuid.jpg" }
 响应: { "code": 200, "data": { "id": 1 } }
 ```
-逻辑：前端直传 COS 成功后调用，写入 `t_video`，status 默认 1（已发布）。
+逻辑：前端直传 COS 成功后调用，写入 `t_video_info`，status 默认 0（未上架，人工审核后手动发布）。cate/keyword/tags 可选，不传入库空串。
 
 #### 4. 视频分页列表 + 搜索 + 状态过滤
 ```
@@ -496,9 +510,10 @@ GET /api/admin/video/list?page=1&size=10&id=1&title=关键词&status=1
   size   - 每页条数（默认 10）
   id     - 视频 ID 精确匹配（可选）
   title  - 标题模糊搜索（可选）
-  status - 状态过滤：不传=全部, 0=已下架, 1=已发布（可选）
+  cate   - 分类ID精确匹配（可选）
+  status - 状态过滤：不传=全部, 0=未上架, 1=已发布（可选）
 
-id 和 title 可单独或组合使用。
+id、title、cate 可单独或组合使用。
 按 created_at DESC 排序。
 ```
 
@@ -512,11 +527,10 @@ id 和 title 可单独或组合使用。
         "id": 1, "title": "视频标题",
         "coverPath": "covers/uuid.jpg",
         "coverUrl": "https://cdn.example.com/covers/uuid.jpg",
-        "filePath": "videos/uuid.mp4",
+        "videoPath": "videos/uuid.mp4",
         "videoUrl": "https://cdn.example.com/videos/uuid.mp4",
+        "cate": "food", "keyword": "养生,食疗", "tags": "美食,健康",
         "duration": 30,
-        "likeCount": 100, "shareCount": 50,
-        "favCount": 30, "playCount": 1000,
         "status": 1,
         "createdAt": "2026-07-24T14:30:05",
         "updatedAt": "2026-07-24T15:10:22"
@@ -534,11 +548,12 @@ id 和 title 可单独或组合使用。
 PUT /api/admin/video/{id}
 Content-Type: multipart/form-data
 
-请求:
-  title     - 新标题（可选）
-  coverFile - 新封面文件（可选）
-
-要求: title 和 coverFile 至少传一个
+请求（表单全量覆盖）:
+  title     - 新标题（必填非空）
+  cate      - 分类ID（允许清空）
+  keyword   - 关键词，逗号分隔（允许清空）
+  tags      - 标签，逗号分隔（允许清空）
+  coverFile - 新封面文件（可选，不传不换封面）
 
 响应: { "code": 200, "data": { "id": 1, "title": "新标题" } }
 ```
@@ -547,13 +562,13 @@ Content-Type: multipart/form-data
 ```
 POST /api/admin/video/{id}/publish
 ```
-逻辑：`UPDATE t_video SET status = 1 WHERE id = ?`，同时更新 `updated_at`。
+逻辑：`UPDATE t_video_info SET status = 1 WHERE id = ?`，同时更新 `updated_at`。（人工审核通过后手动发布）
 
 #### 7. 下架视频
 ```
 POST /api/admin/video/{id}/offline
 ```
-逻辑：`UPDATE t_video SET status = 0 WHERE id = ?`，同时更新 `updated_at`。
+逻辑：`UPDATE t_video_info SET status = 0 WHERE id = ?`，同时更新 `updated_at`。
 
 ### JWT 认证流程
 
@@ -617,7 +632,10 @@ GET /api/video/recommend?userId=1&page=1&size=4
   d. 取前 size 个（feed 语义，不按 page 偏移；page 记录本次会话请求次数，为后续内容打散/多样性策略预留）
 
 步骤② 补全（读 MySQL）
-  e. SELECT * FROM t_video WHERE status=1 AND id IN (切片ID)
+  e. SELECT v.*, COALESCE(s.like_count,0) AS like_count, COALESCE(s.share_count,0) AS share_count,
+       COALESCE(s.fav_count,0) AS fav_count, COALESCE(s.play_count,0) AS play_count
+     FROM t_video_info v LEFT JOIN t_video_stat s ON v.id = s.id
+     WHERE v.status=1 AND v.id IN (切片ID)
   f. Java 侧按召回顺序重排（SQL IN 不保序）
   g. 拼 CDN URL → VideoVO 返回
   h. 异步 ZADD user:history:{userId}（无 userId 用 visitor:history:{visitorId}，只写一个 key）
@@ -703,8 +721,10 @@ job-service/
 CountAggregateJob.aggregate()
   1. SELECT video_id, action, COUNT(*) FROM t_video_action_log GROUP BY video_id, action
   2. 按 video_id 汇总 like/share/fav/play 次数
-  3. UPDATE t_video SET like_count=?, share_count=?, fav_count=?, play_count=? WHERE id=?
-  4. SELECT id, play_count FROM t_video WHERE status=1 ORDER BY play_count DESC LIMIT 100
+  3. INSERT INTO t_video_stat (id, like_count, share_count, fav_count, play_count)
+     VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE like_count=VALUES(like_count), ...（新视频无统计行，纯 UPDATE 会漏写）
+  4. SELECT v.id, COALESCE(s.play_count,0) AS play_count FROM t_video_info v
+     LEFT JOIN t_video_stat s ON v.id = s.id WHERE v.status=1 ORDER BY play_count DESC LIMIT 100
   5. Redis ZADD video:popular (先 DEL 再批量 ZADD)
 ```
 
@@ -712,7 +732,7 @@ CountAggregateJob.aggregate()
 
 | 依赖 | 用途 |
 |------|------|
-| JdbcTemplate | 读 t_video_action_log + 写 t_video 计数 |
+| JdbcTemplate | 读 t_video_action_log + upsert t_video_stat 计数 |
 | StringRedisTemplate | 写 Redis video:popular ZSet |
 | MySQL 连接 | 同其他服务，共享 mini_spread 库 |
 | Redis 连接 | 同推荐服务，共享 Redis |
@@ -791,7 +811,8 @@ CosConfig (@ConfigurationProperties "mini-spread.cos")
    │   (视频数据直传，不经过 CVM)                                      │
    │                                  │                               │
    │─④ POST /api/admin/video/save ──→│                               │
-   │   {title, videoKey, coverKey}    │  写入 t_video                 │
+   │   {title,cate,keyword,tags,      │  写入 t_video_info            │
+   │    videoKey, coverKey}           │  (status=0 未上架)            │
    │←⑤ {id: 1} ─────────────────────│                               │
 ```
 
@@ -811,22 +832,22 @@ VideoAdminController
     → 返回 {videoKey, coverKey, videoUploadUrl, coverUploadUrl}
 
   POST   /api/admin/video/save             # 直传完成后保存记录
-    → 接收 {title, videoKey, coverKey}
-    → videoMapper.insert(Video) [status=1]
+    → 接收 {title, cate, keyword, tags, videoKey, coverKey}
+    → videoMapper.insert(Video) [status=0 未上架]
     → return { id }
 
   GET    /api/admin/video/list             # 分页列表 + 搜索
-    → videoMapper.selectPageWithSearch()
-    → 拼接 CDN URL: cdnDomain + "/" + coverPath
+    → videoMapper.selectPageWithSearch()（id/title/cate/status 过滤）
+    → 拼接 CDN URL: cdnDomain + "/" + coverPath / videoPath
 
-  PUT    /api/admin/video/{id}             # 修改标题/封面
+  PUT    /api/admin/video/{id}             # 修改标题/分类/关键词/标签/封面（表单全量覆盖）
 
   POST   /api/admin/video/{id}/publish     # 发布
 
   POST   /api/admin/video/{id}/offline     # 下架
 
   POST   /api/admin/video/batch-upload     # 批量上传（CSV，网络地址模式）
-    → 接收 CSV 文件（标题,封面URL,视频URL）
+    → 接收 CSV 文件（标题,分类,关键词,标签,封面URL,视频URL），入库 status=0
     → 仅支持 HTTP(S) URL，非 200 响应码直接报错
     → 逐行：下载 → putObject COS → insert MySQL（失败清理已传 COS 对象）
     → 返回 BatchUploadResult（success/failure 列表）
@@ -835,18 +856,20 @@ VideoAdminController
 **VideoMapper 核心查询：**
 
 ```java
-// 分页搜索 — ID 精确匹配 + 标题模糊搜索 + 状态过滤
+// 分页搜索 — ID 精确匹配 + 标题模糊搜索 + 分类精确匹配 + 状态过滤
 @Select("<script>" +
-    "SELECT * FROM t_video <where>" +
+    "SELECT * FROM t_video_info <where>" +
     "  <if test='id != null'> AND id = #{id} </if>" +
     "  <if test='title != null and title != \"\"'>" +
     "    AND title LIKE CONCAT('%', #{title}, '%') </if>" +
+    "  <if test='cate != null and cate != \"\"'> AND cate = #{cate} </if>" +
     "  <if test='status != null'> AND status = #{status} </if>" +
     "</where> ORDER BY created_at DESC " +
     "LIMIT #{offset}, #{size} </script>")
 List<Video> selectPageWithSearch(
     @Param("id") Long id,
     @Param("title") String title,
+    @Param("cate") String cate,
     @Param("status") Integer status,
     @Param("offset") long offset,
     @Param("size") long size);
@@ -855,6 +878,7 @@ List<Video> selectPageWithSearch(
 long countWithSearch(
     @Param("id") Long id,
     @Param("title") String title,
+    @Param("cate") String cate,
     @Param("status") Integer status);
 ```
 
@@ -994,41 +1018,45 @@ public void process(Long userId, Long videoId, String action) {
 │                                                                         │
 │ [视频ID] [标题...] [全部状态▾] [搜索] [重置]           [+ 上传视频]     │
 │                                                                         │
-│ ┌─────────────────────────────────────────────────────────────────────┐ │
-│ │ ID │ 标题 │ 封面(▶) │ 状态   │ 上传时间           │ 编辑时间           │ 操作   │
-│ ├─────────────────────────────────────────────────────────────────────┤ │
-│ │ 1  │ xxx  │ [▶封面] │ 已发布 │ 2026-07-24 14:30   │ 2026-07-24 15:10  │ [编辑] [下架] │
-│ │ 2  │ yyy  │ [▶封面] │ 已下架 │ 2026-07-23 09:12   │ 2026-07-23 09:12  │ [编辑] [发布] │
-│ └─────────────────────────────────────────────────────────────────────┘ │
+│ ┌─────────────────────────────────────────────────────────────────────────┐ │
+│ │ ID │ 标题 │ 分类 │ 关键词 │ 标签 │ 封面(▶) │ 状态   │ 上传时间         │ 编辑时间         │ 操作            │
+│ ├─────────────────────────────────────────────────────────────────────────┤ │
+│ │ 1  │ xxx  │ food │ 养生   │ 食疗 │ [▶封面] │ 已发布 │ 2026-07-24 14:30 │ 2026-07-24 15:10 │ [编辑] [下架]   │
+│ │ 2  │ yyy  │      │        │      │ [▶封面] │ 未上架 │ 2026-07-23 09:12 │ 2026-07-23 09:12 │ [编辑] [发布]   │
+│ └─────────────────────────────────────────────────────────────────────────┘ │
 │                          < 1  2  3  ...  10 >                           │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-**列定义（8 列）：**
+**列定义（11 列）：**
 
 | 列名 | 字段 | 宽度 | 说明 |
 |------|------|------|------|
 | ID | `id` | 80px | 纯数字 |
 | 标题 | `title` | 200px | 文本省略 |
+| 分类 | `cate` | 90px | 分类ID 原文展示，文本省略 |
+| 关键词 | `keyword` | 140px | 文本省略 |
+| 标签 | `tags` | 140px | 文本省略 |
 | 封面 | `coverUrl` | 120px | 缩略图 80x60，叠加 ▶ 图标，点击弹出 Modal 播放视频 |
-| 状态 | `status` | 80px | `<Tag>` 已发布/已下架 |
+| 状态 | `status` | 80px | `<Tag>` 已发布/未上架 |
 | 上传时间 | `createdAt` | 180px | `YYYY-MM-DD HH:mm:ss` |
 | 最后编辑时间 | `updatedAt` | 180px | `YYYY-MM-DD HH:mm:ss` |
 | 操作 | — | 180px | 编辑 + 发布/下架按钮 |
 
-**搜索栏（3 个过滤条件，均发送到后端）：**
+**搜索栏（4 个过滤条件，均发送到后端）：**
 
 | 控件 | 参数 | 说明 |
 |------|------|------|
 | Input（视频ID） | `id` | 纯数字，后端精确匹配 |
 | Input（标题） | `title` | 文本，后端 LIKE 模糊匹配 |
-| Select（状态） | `status` | 全部/已发布(1)/已下架(0) |
+| Input（分类） | `cate` | 分类ID 文本，后端精确匹配（无字典表，不做下拉） |
+| Select（状态） | `status` | 全部/已发布(1)/未上架(0) |
 
 **交互逻辑：**
 - 初始加载 `GET /api/admin/video/list?page=1&size=10`，按 `createdAt` 倒排
 - 搜索/过滤：重置页码为 1，带参数请求后端
 - 重置：清空所有搜索条件，重新加载
-- 点击 `[编辑]` → EditVideoModal 弹窗（修改标题/封面）
+- 点击 `[编辑]` → EditVideoModal 弹窗（修改标题/分类/关键词/标签/封面，表单全量提交）
 - 点击 `[下架/发布]` → Modal.confirm → API 调用 → 刷新
 - 点击封面 → Modal 弹出 `<video>` 播放器
 - 点击 `[+ 上传视频]` → 跳转上传页
@@ -1183,7 +1211,8 @@ function report(userId, videoId, action) {
    视频推荐服务 :8083 GET /api/video/recommend（api.js 自动附 visitorId）
      → 并发读取 4 份去重数据（user/visitor × exposure/history ZSet）→ 合并去重
      → 召回候选 → 过滤 history → 取前 size 个
-     → SELECT t_video WHERE id IN (...) AND status=1 补全
+     → SELECT t_video_info v LEFT JOIN t_video_stat s ON v.id=s.id
+       WHERE v.id IN (...) AND v.status=1 补全（计数 COALESCE 兜底 0）
      → 异步 ZADD user:history:{userId}（无 userId 用 visitor:history:{visitorId}）+ 容量裁剪 + TTL 续期
      → 返回列表（视频/封面 URL 指向 CDN）
 
@@ -1199,18 +1228,18 @@ function report(userId, videoId, action) {
      → 前端存储 token → 后续请求携带 Bearer token
 
 5. 视频管理
-   管理后台 → :8082 GET /api/admin/video/list (id/title/status)
+   管理后台 → :8082 GET /api/admin/video/list (id/title/cate/status)
      → 渲染列表 + 分页（封面/视频 URL 指向 CDN）
    管理后台 → :8082 POST /api/admin/video/prepare-upload → 获取预签名 URL
    管理后台 → 直传 PUT 视频/封面到 COS（不经过 CVM）
-   管理后台 → :8082 POST /api/admin/video/save → 保存数据库记录
+   管理后台 → :8082 POST /api/admin/video/save → 保存数据库记录（status=0 未上架）
    管理后台 → :8082 PUT /api/admin/video/{id} → 编辑
    管理后台 → :8082 POST /api/admin/video/{id}/publish|offline → 发布/下架
 
 6. 定时聚合（job-service 内部）
    @Scheduled 每 5 分钟
      → SELECT t_video_action_log 聚合
-     → UPDATE t_video 各计数
+     → upsert t_video_stat 各计数
      → Redis ZADD video:popular（供推荐服务召回读取）
 
 7. 热门候选池（job-service 维护，推荐服务召回读取）
@@ -1508,7 +1537,7 @@ ufw status
 | 项 | 说明 |
 |------|------|
 | 服务独立 | 5 个服务无互调，各自启动不依赖其他服务 |
-| 共享数据库 | 5 个服务连同一 MySQL，各管各表，推荐服务只读 t_video |
+| 共享数据库 | 5 个服务连同一 MySQL，各管各表，推荐服务只读 t_video_info + t_video_stat |
 | 计数最终一致 | 由 job-service 定时任务聚合 t_video_action_log，有 5 分钟延迟 |
 | Redis 降级 | 推荐服务 Redis 读取失败降级为空集（不阻塞推荐）；日志服务曝光写入失败仅告警 |
 | 日志异步 | `@EnableAsync` + `@Async`，不阻塞前端响应 |

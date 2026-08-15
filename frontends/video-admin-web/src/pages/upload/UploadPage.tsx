@@ -56,6 +56,11 @@ export default function UploadPage() {
       return;
     }
 
+    // cate/keyword/tags 可选，不填时入库空串
+    const cate: string = form.getFieldValue('cate') ?? '';
+    const keyword: string = form.getFieldValue('keyword') ?? '';
+    const tags: string = form.getFieldValue('tags') ?? '';
+
     setLoading(true);
     try {
       // 1. 获取预签名上传 URL
@@ -72,10 +77,10 @@ export default function UploadPage() {
         uploadToCos(coverUploadUrl, coverFile),
       ]);
 
-      // 3. 通知服务端保存记录
-      await saveVideo(title.trim(), videoKey, coverKey);
+      // 3. 通知服务端保存记录（status 默认 0 未上架）
+      await saveVideo(title.trim(), videoKey, coverKey, cate.trim(), keyword.trim(), tags.trim());
 
-      message.success('上传成功');
+      message.success('上传成功，默认未上架，请在列表中审核后发布');
       navigate('/videos');
     } catch (err: any) {
       // Axios 错误由拦截器统一提示，这里只处理 fetch 直传 COS 的错误
@@ -96,6 +101,18 @@ export default function UploadPage() {
           rules={[{ required: true, message: '请输入视频标题' }]}
         >
           <Input placeholder="输入视频标题" />
+        </Form.Item>
+
+        <Form.Item name="cate" label="分类ID（可选）">
+          <Input placeholder="输入分类ID（离线映射）" />
+        </Form.Item>
+
+        <Form.Item name="keyword" label="关键词（可选）">
+          <Input placeholder="输入关键词，逗号分隔" />
+        </Form.Item>
+
+        <Form.Item name="tags" label="标签（可选）">
+          <Input placeholder="输入标签，逗号分隔" />
         </Form.Item>
 
         <Form.Item

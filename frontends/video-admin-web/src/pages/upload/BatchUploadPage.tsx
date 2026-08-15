@@ -69,6 +69,9 @@ const previewColumns: ColumnsType<ParsedRow> = [
     render: (val: string) =>
       val ? val : <Text type="danger" italic>(空)</Text>,
   },
+  { title: '分类', dataIndex: 'cate', ellipsis: true },
+  { title: '关键词', dataIndex: 'keyword', ellipsis: true },
+  { title: '标签', dataIndex: 'tags', ellipsis: true },
   {
     title: '封面URL',
     dataIndex: 'coverPath',
@@ -229,7 +232,7 @@ export default function BatchUploadPage() {
         // ④ COS 成功后才写 MySQL
         row.step = STEP.SAVE;
         setLocalRows([...rows]);
-        await saveVideo(row.title, data.videoKey, data.coverKey);
+        await saveVideo(row.title, data.videoKey, data.coverKey, row.cate, row.keyword, row.tags);
 
         row.step = STEP.DONE;
         row.status = 'success';
@@ -245,7 +248,7 @@ export default function BatchUploadPage() {
     setLocalUploading(false);
     const failed = rows.length - success;
     setSummary({ success, failed });
-    message.info(`完成：成功 ${success} 条，失败 ${failed} 条`);
+    message.info(`完成：成功 ${success} 条，失败 ${failed} 条（新上传视频均为未上架状态）`);
   };
 
   /** 复制全部失败原因 */
@@ -269,6 +272,9 @@ export default function BatchUploadPage() {
   const localColumns: ColumnsType<LocalRow> = [
     { title: '#', dataIndex: 'key', width: 50 },
     { title: '标题', dataIndex: 'title', ellipsis: true },
+    { title: '分类', dataIndex: 'cate', ellipsis: true },
+    { title: '关键词', dataIndex: 'keyword', ellipsis: true },
+    { title: '标签', dataIndex: 'tags', ellipsis: true },
     {
       title: '封面路径',
       dataIndex: 'coverPath',
@@ -337,7 +343,7 @@ export default function BatchUploadPage() {
                     showIcon
                     style={{ marginBottom: 16 }}
                     message="CSV 使用相对路径（相对所选文件夹），前端直传 COS，不经过服务器"
-                    description="CSV 格式：标题,封面相对路径,视频相对路径。例：养生视频,covers/001.jpg,videos/001.mp4。仅 Chrome/Edge 支持文件夹选择。"
+                    description="CSV 格式：标题,分类,关键词,标签,封面相对路径,视频相对路径。例：养生视频,food,养生,食疗,covers/001.jpg,videos/001.mp4。仅 Chrome/Edge 支持文件夹选择。"
                   />
 
                   <Dragger
@@ -483,7 +489,7 @@ export default function BatchUploadPage() {
                     showIcon
                     style={{ marginBottom: 16 }}
                     message="CSV 使用 HTTP(S) 地址，服务器下载后上传 COS"
-                    description="CSV 格式：标题,封面URL,视频URL。例：养生视频,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4"
+                    description="CSV 格式：标题,分类,关键词,标签,封面URL,视频URL。例：养生视频,food,养生,食疗,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4"
                   />
 
                   <Dragger
@@ -579,6 +585,9 @@ export default function BatchUploadPage() {
                 </Tag>
               </div>
             </Space>
+            <div style={{ marginBottom: 16 }}>
+              <Text type="secondary">新上传视频均为未上架状态，请在列表中审核后发布</Text>
+            </div>
 
             {result.failures.length > 0 && (
               <>

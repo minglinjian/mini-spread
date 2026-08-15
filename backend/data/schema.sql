@@ -24,8 +24,8 @@ CREATE TABLE IF NOT EXISTS t_user (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表';
 
 -- ============================================================
--- 2. 视频表 (视频管理服务 :8082 管理)
---    计数由推荐服务定时任务聚合 t_video_action_log 后更新
+-- 2. 视频表 (已废弃，迁移至 t_video_info + t_video_stat，待手动删除)
+--    仅保留建表语句供旧环境兼容，新代码不再读写此表
 -- ============================================================
 CREATE TABLE IF NOT EXISTS t_video (
     id          BIGINT          NOT NULL AUTO_INCREMENT  COMMENT '视频ID',
@@ -43,6 +43,38 @@ CREATE TABLE IF NOT EXISTS t_video (
     PRIMARY KEY (id),
     KEY idx_status_play (status, play_count)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='视频表';
+
+-- ============================================================
+-- 2b. 视频信息表 (视频管理服务 :8082 管理)
+--     原 t_video 拆分而来：元数据入 t_video_info，计数入 t_video_stat
+--     旧 t_video 表已废弃（待手动删除），数据不迁移
+-- ============================================================
+CREATE TABLE IF NOT EXISTS t_video_info (
+    id          BIGINT          NOT NULL AUTO_INCREMENT  COMMENT '视频ID',
+    title       VARCHAR(128)    NOT NULL DEFAULT ''      COMMENT '标题',
+    cover_path  VARCHAR(512)    NOT NULL DEFAULT ''      COMMENT '封面图 COS key',
+    video_path  VARCHAR(512)    NOT NULL DEFAULT ''      COMMENT '视频文件 COS key',
+    cate        VARCHAR(32)     NOT NULL DEFAULT ''      COMMENT '分类ID（离线映射，只存ID不做校验）',
+    keyword     VARCHAR(256)    NOT NULL DEFAULT ''      COMMENT '关键词，逗号分隔',
+    tags        VARCHAR(256)    NOT NULL DEFAULT ''      COMMENT '标签，逗号分隔',
+    status      TINYINT         NOT NULL DEFAULT 0       COMMENT '状态: 1-已发布 0-未上架(上传默认0，人工审核后发布)',
+    duration    INT             NOT NULL DEFAULT 0       COMMENT '时长(秒)',
+    created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
+    updated_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后更新时间',
+    PRIMARY KEY (id),
+    KEY idx_status (status),
+    KEY idx_cate (cate)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='视频信息表';
+
+CREATE TABLE IF NOT EXISTS t_video_stat (
+    id          BIGINT          NOT NULL                 COMMENT '视频ID，对应 t_video_info.id',
+    like_count  INT             NOT NULL DEFAULT 0       COMMENT '点赞数(定时聚合)',
+    share_count INT             NOT NULL DEFAULT 0       COMMENT '分享数(定时聚合)',
+    fav_count   INT             NOT NULL DEFAULT 0       COMMENT '收藏数(定时聚合)',
+    play_count  INT             NOT NULL DEFAULT 0       COMMENT '播放数(定时聚合)',
+    updated_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后聚合时间',
+    PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='视频计数表';
 
 -- ============================================================
 -- 3. 用户登录日志表 (日志服务 :8084 管理)

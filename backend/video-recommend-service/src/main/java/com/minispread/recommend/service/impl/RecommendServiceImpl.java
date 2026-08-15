@@ -22,7 +22,7 @@ import java.util.stream.Collectors;
  * 两步流水线:
  * 步骤① 召回（只读 Redis）: 召回策略 → 合并去重 → 并发读取 4 份去重数据
  *        （user/visitor × exposure/history）过滤 → 分页切片
- * 步骤② 补全（读 MySQL）:   按 ID 查 t_video → 按召回顺序重排 → 拼 CDN URL
+ * 步骤② 补全（读 MySQL）:   按 ID 查 t_video_info（JOIN t_video_stat 取计数）→ 按召回顺序重排 → 拼 CDN URL
  */
 @Slf4j
 @Service

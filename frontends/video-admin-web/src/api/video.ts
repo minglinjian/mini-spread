@@ -10,13 +10,14 @@ export async function login(
   return res.data.data;
 }
 
-// 分页列表 + ID精确匹配 + 标题模糊搜索 + 状态过滤
+// 分页列表 + ID精确匹配 + 标题模糊搜索 + 分类精确匹配 + 状态过滤
 export async function listVideos(
   page: number,
   size: number,
   id?: number,
   title?: string,
-  status?: number
+  status?: number,
+  cate?: string
 ): Promise<VideoPageResponse> {
   const res = await client.get('/admin/video/list', {
     params: {
@@ -25,6 +26,7 @@ export async function listVideos(
       id: id || undefined,
       title: title || undefined,
       status: status !== undefined ? status : undefined,
+      cate: cate || undefined,
     },
   });
   return res.data.data;
@@ -50,14 +52,22 @@ export async function prepareUpload(
   return res.data.data;
 }
 
-// 保存视频记录 — 直传 COS 成功后通知服务端
+// 保存视频记录 — 直传 COS 成功后通知服务端（status 默认 0 未上架）
 export async function saveVideo(
   title: string,
   videoKey: string,
-  coverKey: string
+  coverKey: string,
+  cate?: string,
+  keyword?: string,
+  tags?: string
 ): Promise<{ id: number }> {
   const res = await client.post('/admin/video/save', {
-    title, videoKey, coverKey,
+    title,
+    videoKey,
+    coverKey,
+    cate: cate ?? '',
+    keyword: keyword ?? '',
+    tags: tags ?? '',
   });
   return res.data.data;
 }
@@ -73,16 +83,20 @@ export async function uploadToCos(url: string, file: File): Promise<void> {
   });
 }
 
-// 修改视频（标题和/或封面）
+// 修改视频（表单全量提交：title/cate/keyword/tags 必发，coverFile 可选）
 export async function updateVideo(
   id: number,
   title?: string,
-  coverFile?: File
+  coverFile?: File,
+  cate?: string,
+  keyword?: string,
+  tags?: string
 ): Promise<Video> {
   const formData = new FormData();
-  if (title) {
-    formData.append('title', title);
-  }
+  formData.append('title', title ?? '');
+  formData.append('cate', cate ?? '');
+  formData.append('keyword', keyword ?? '');
+  formData.append('tags', tags ?? '');
   if (coverFile) {
     formData.append('coverFile', coverFile);
   }

@@ -23,17 +23,22 @@ public interface VideoAdminService {
 
     /**
      * 保存视频记录 — 前端直传 COS 成功后调用
+     * status 默认 0（未上架），人工审核后通过 publish 接口上架
      * @param title    视频标题
+     * @param cate     分类ID（可空，入库空串）
+     * @param keyword  关键词（可空，入库空串）
+     * @param tags     标签（可空，入库空串）
      * @param videoKey 视频 COS key
      * @param coverKey 封面 COS key
      * @return 保存的视频实体
      */
-    Video saveVideo(String title, String videoKey, String coverKey);
+    Video saveVideo(String title, String cate, String keyword, String tags, String videoKey, String coverKey);
 
     /**
-     * 修改视频（标题和/或封面，至少一个不为空）
+     * 修改视频 — 表单全量覆盖 title/cate/keyword/tags，coverFile 可选（不传不换封面）
+     * title 必填非空
      */
-    Video update(Long id, String title, MultipartFile coverFile);
+    Video update(Long id, String title, String cate, String keyword, String tags, MultipartFile coverFile);
 
     /**
      * 下架视频（软删除）
@@ -46,18 +51,19 @@ public interface VideoAdminService {
     void publish(Long id);
 
     /**
-     * 分页查询视频列表（支持 ID 精确匹配、标题模糊搜索、状态过滤）
+     * 分页查询视频列表（支持 ID 精确匹配、标题模糊搜索、分类精确匹配、状态过滤）
      * @param page 页码，从 1 开始
      * @param size 每页条数
      * @param id 视频 ID 精确匹配（可选）
      * @param title 标题模糊搜索（可选）
-     * @param status 状态过滤：null=全部, 0=下架, 1=已发布（可选）
+     * @param cate 分类ID精确匹配（可选）
+     * @param status 状态过滤：null=全部, 0=未上架, 1=已发布（可选）
      * @return { records: [...], total: N, page: N, size: N }
      */
-    Map<String, Object> listVideos(int page, int size, Long id, String title, Integer status);
+    Map<String, Object> listVideos(int page, int size, Long id, String title, String cate, Integer status);
 
     /**
-     * 批量上传视频 — 解析 CSV，从本地路径读取文件并入库
+     * 批量上传视频 — 解析 CSV（6 列），从 HTTP(S) URL 下载文件上传到 COS 并入库
      * @param file CSV 文件
      * @return 批量上传结果（总数/成功数/失败明细）
      */

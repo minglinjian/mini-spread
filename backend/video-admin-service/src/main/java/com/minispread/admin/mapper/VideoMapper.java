@@ -16,16 +16,19 @@ public interface VideoMapper extends BaseMapper<Video> {
 
     /**
      * 分页搜索视频
-     * 支持按 ID 精确匹配和标题模糊搜索，按 created_at 倒序
+     * 支持按 ID 精确匹配、标题模糊搜索、分类精确匹配、状态过滤，按 created_at 倒序
      */
     @Select("<script>" +
-        "SELECT * FROM t_video " +
+        "SELECT * FROM t_video_info " +
         "<where>" +
         "  <if test='id != null'>" +
         "    AND id = #{id}" +
         "  </if>" +
         "  <if test='title != null and title != \"\"'>" +
         "    AND title LIKE CONCAT('%', #{title}, '%')" +
+        "  </if>" +
+        "  <if test='cate != null and cate != \"\"'>" +
+        "    AND cate = #{cate}" +
         "  </if>" +
         "  <if test='status != null'>" +
         "    AND status = #{status}" +
@@ -37,6 +40,7 @@ public interface VideoMapper extends BaseMapper<Video> {
     List<Video> selectPageWithSearch(
             @Param("id") Long id,
             @Param("title") String title,
+            @Param("cate") String cate,
             @Param("status") Integer status,
             @Param("offset") long offset,
             @Param("size") long size);
@@ -45,13 +49,16 @@ public interface VideoMapper extends BaseMapper<Video> {
      * 搜索条件下的总数
      */
     @Select("<script>" +
-        "SELECT COUNT(*) FROM t_video " +
+        "SELECT COUNT(*) FROM t_video_info " +
         "<where>" +
         "  <if test='id != null'>" +
         "    AND id = #{id}" +
         "  </if>" +
         "  <if test='title != null and title != \"\"'>" +
         "    AND title LIKE CONCAT('%', #{title}, '%')" +
+        "  </if>" +
+        "  <if test='cate != null and cate != \"\"'>" +
+        "    AND cate = #{cate}" +
         "  </if>" +
         "  <if test='status != null'>" +
         "    AND status = #{status}" +
@@ -61,5 +68,6 @@ public interface VideoMapper extends BaseMapper<Video> {
     long countWithSearch(
             @Param("id") Long id,
             @Param("title") String title,
+            @Param("cate") String cate,
             @Param("status") Integer status);
 }
