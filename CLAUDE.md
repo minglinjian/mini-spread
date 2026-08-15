@@ -1,0 +1,142 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 项目概述
+
+mini-spread：短视频信息流学习项目。C 端为微信小程序（feed 流），B 端为 PC Web 视频管理后台。后端为 5 个独立 Spring Boot 微服务，**服务间没有任何 HTTP 调用**，全部通过共享 MySQL（各服务各管各表）+ 共享 Redis（约定 key）协调。视频/封面文件存腾讯云 COS（私有桶 + CDN 回源鉴权），客户端经预签名 URL 直传，文件永不经过 CVM。生产部署为腾讯云 CVM 上 Docker Compose（5 服务 + Nginx），MySQL/Redis 裸装于 CVM。
+
+## 目录结构
+
+| 路径 | 说明 |
+|---|---|
+| `backend/<service>/` | 5 个 Spring Boot 服务，每个目录含独立 `settings.xml`（阿里云 Maven 镜像）与 `Dockerfile`，无 mvnw wrapper |
+| `backend/data/schema.sql` | 共享 MySQL 建表脚本 |
+| `frontends/wechat-app/` | 微信小程序（原生，无 npm 构建） |
+| `frontends/video-admin-web/` | 管理后台（React 19 + Vite 8 + TS + Ant Design 6） |
+| `config/nginx.conf` | Nginx 反向代理（唯一对外入口，路由按 `/api/<域>/*` 前缀） |
+| `docker-compose.yml` / `.env.example` | 一键编排与配置模板 |
+| `docs/design.md` | 项目总设计文档（唯一"当前设计态"） |
+| `docs/superpowers/` | 过程性 spec/plan 归档 |
+
+## 服务地图
+
+| 服务 | 端口 | 职责 |
+|---|---|---|
+| user-service | 8081 | 微信登录（code → jscode2session → `t_user`） |
+| video-admin-service | 8082 | 视频 CRUD/上下架 + COS 预签名直传 + 管理端 JWT 认证（拦截 `/api/admin/**`，仅放行 login） |
+| video-recommend-service | 8083 | 推荐 feed（召回 + 去重 + 补全） |
+| log-service | 8084 | 行为日志落库 + 曝光 ZSet 实时写入 |
+| job-service | 8085 | **无 HTTP 接口**（`web-application-type: none`），定时聚合计数 + 重建热门缓存 |
+
+- Nginx 路由：`/api/user/*`→8081、`/api/admin/*`→8082、`/api/video/*`→8083、`/api/log/*`→8084、`/admin/`→管理后台构建产物（`video-admin-web/dist`）静态托管。
+- 端口：本地 mvn 直跑时各端口直连宿主机（8081~8085）；Compose/生产环境下服务端口仅内网 `expose`，唯一入口是 Nginx 80/443。
+
+## 常用命令
+
+### 后端（本地 mvn 直跑，日常开发）
+
+前置：本地 MySQL 8 / Redis 7 容器 + 导入 `backend/data/schema.sql`（命令见 design.md「部署指南」；localhost、root/root、Redis 无密码）。
+
+```bash
+cd backend/<service>
+SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run
+```
+
+- 无 mvnw wrapper，用系统 Maven；`-s settings.xml` 指向各服务目录下的阿里云镜像配置（Docker 构建阶段自动复制，直跑需手动指定）。
+- dev profile（`application-dev.yml`）自带默认值：MySQL `localhost:3306/mini_spread`（root/root）、Redis `localhost:6379`、端口 8081~8085 固定、SQL 日志输出。
+- dev profile 下仍无默认值的配置（默认空串），需在 shell 中先导出：`WECHAT_SECRET`（user-service 登录必需）、`COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_BUCKET` / `COS_CDN_DOMAIN`（video-admin-service 上传必需）。
+- 直跑时管理后台 `npm run dev` 的代理（→localhost:8082）正对应此模式。
+
+### 后端（Docker Compose，完整联调 / 与 CVM 同构）
+
+```bash
+cp .env.example .env            # 填入 COS 密钥等（本地也用 COS）
+mkdir -p config/ssl && openssl req -x509 -newkey rsa:2048 \
+  -keyout config/ssl/api.example.com.key -out config/ssl/api.example.com.pem \
+  -days 3650 -nodes -subj "/CN=api.example.com"   # 自签证书，切勿提交
+docker compose up -d --build    # 首次构建 10~30 分钟（Maven 全量下载）
+```
+
+- compose 自动读取 `.env`；`SPRING_PROFILES_ACTIVE` 默认 `prod`，本地联调在 `.env` 中改 `dev`。
+- `application-prod.yml` 无默认值，强制从环境变量读取。
+- MySQL 8 / Redis 7 不在 compose 内，需自行提供。
+
+### 管理后台 frontends/video-admin-web
+
+```bash
+npm install
+npm run dev      # http://localhost:5173，/api 代理到 localhost:8082（直连 video-admin-service）
+npm run build    # tsc -b && vite build，产物 dist/ 由 nginx 以 /admin/ 静态服务
+npm run lint     # oxlint（.oxlintrc.json）
+```
+
+Node.js ≥ 20.19（Vite 8 要求）。
+
+### 微信小程序 frontends/wechat-app
+
+无 npm 构建，用微信开发者工具直接打开 `frontends/wechat-app/` 目录。后端地址硬编码在 `config.js` 的 `baseUrl`（当前为 `https://api.flowyflix.com`），本地开发需 hosts 指向 + 自签证书。appid `wx39b3ab77d63e9dee`（须与 `.env` 中 `WECHAT_APPID` 一致）。
+
+## 运行环境差异（本地 vs CVM 生产）
+
+| 维度 | 本地开发 | CVM 生产 |
+|---|---|---|
+| 后端启动 | mvn 直跑（dev profile）或 docker compose | docker compose（prod profile） |
+| Profile | `dev`：默认值齐全，开箱可启动 | `prod`：无默认值，全部强制环境变量 |
+| MySQL / Redis | Docker 容器（localhost，root/root） | CVM 裸装（apt，强密码，3306/6379 仅内网） |
+| COS | 开发 Bucket（凭证填 `.env` / shell 环境变量） | 生产 Bucket |
+| SSL | 自签名证书（`config/ssl`，切勿提交） | 真实证书；推荐腾讯云 CDN 做 HTTPS 终止，源站 Nginx 只留 80 |
+| 管理后台 | `npm run dev`（5173，代理 localhost:8082） | 宿主机 Node.js 20+ 执行 `npm run build`，`dist/` 挂载进 Nginx 以 `/admin/` 托管 |
+| 端口 | 各端口直连宿主机（8081~8085） | 仅 Nginx 80/443 对外（安全组），应用端口仅内网 |
+| 域名 | hosts 指向 127.0.0.1 | 已备案域名，DNS 指向 CVM 公网 IP |
+| JDK / Maven | 宿主机需系统 Maven（直跑用） | 仅存在于 Docker 构建镜像内，宿主机不需要 |
+
+## 架构大图
+
+### 服务间协调（无 HTTP 调用，靠共享 MySQL + Redis 约定 key）
+
+| Redis Key | 写入方 | 读取方 | 说明 |
+|---|---|---|---|
+| `video:popular` | job-service | recommend | 热门 top100 ZSet，score=播放数 |
+| `user:exposure:{uid}` / `visitor:exposure:{vid}` | log-service | recommend | 曝光去重 ZSet（上限 500，TTL 7 天） |
+| `user:history:{uid}` / `visitor:history:{vid}` | recommend | recommend | 下发去重 ZSet（上限 200，TTL 30 分钟） |
+
+- 有 userId 用 `user:` key，否则用 `visitor:` key；同一事件只写一个 key。
+- 共享表：`t_user`（user-service）、`t_video`（admin-service 写入 / recommend 只读 / job-service 更新计数）、`t_login_log` / `t_refresh_log` / `t_video_action_log`（log-service）。
+- job-service 默认每 5 分钟（`job.aggregate.interval-ms` 可配置）对 `t_video_action_log` **全量重算**计数 → 回写 `t_video` → 重建 `video:popular`。
+
+### 两条核心数据流
+
+- **C 端**：小程序 `wx.login` → user-service 调微信 `jscode2session` → 落 `t_user`；推荐 feed 召回**只读 Redis**（`video:popular`），MySQL 只做补全；行为上报 log-service 落库 → job-service 聚合 → 热门池。
+- **B 端**：JWT 登录 → `prepare-upload` 拿 COS 预签名 PUT URL（10 分钟有效）→ 浏览器直传 COS → `save` 写 `t_video`。
+
+## 开发约定
+
+### 文档
+
+- `docs/design.md` 是唯一"当前设计态"的总设计文档，架构变化后更新它；过程性 spec/plan 写入 `docs/superpowers/{specs,plans}/` 按 `YYYY-MM-DD-<topic>.md` 归档，**不要**合并回 design.md。
+- `docs/superpowers/` 下最早的 spec（2026-07-03）描述的是已被取代的旧设计（4 服务 + 本地文件存储），以 design.md 为准。
+
+### 密钥与环境变量
+
+- **禁止读取/修改 `.env`**；只允许读写 `.env.example`。修改 `.env.example` 后提示用户自行同步 `.env`。
+- `.env`、`config/ssl/` 已 gitignore，永不提交；`WECHAT_SECRET` / session_key 严禁落日志。
+
+### 技术栈约束
+
+- 后端 Java 8 + Spring Boot 2.7.18：只能用 `javax.*`（非 `jakarta.*`），不可用 var/records/text blocks。
+- Redis 配置前缀必须用 `spring.redis.*`（Boot 2.7 语法），写错前缀会被静默忽略并回退 localhost。
+- 全库注释、文档、UI 文案、commit message 均为中文；commit 遵循 conventional commits（`feat:`/`refactor:`/`docs:`/`fix:` 等）。
+- 改动业务代码前，先分析根因并与用户确认后再动手。
+
+### 业务规则要点
+
+- 统一响应 envelope `{code, data}`；业务错误也返回 HTTP 200 + 非 200 code（小程序 `utils/api.js` 只认 `statusCode===200 && code===200`）。
+- 推荐接口 `page` 参数**不参与分页切片**（feed 语义靠 exposure/history 去重），仅回显并记录会话请求次数，为后续内容打散/多样性策略预留 —— 不要当"无用参数"清理。
+- `t_video.status`：1 上架 / 0 下架（软删除）；动作枚举 `exposure/play/like/share/fav/click`（另有 `login`/`refresh` 用于日志表）。
+- 管理后台：JWT 24h 过期、单管理员账号（来自 `.env`）；批量上传 CSV 为 UTF-8/逗号分隔/无表头，COS 上传成功后才写库、失败清理已传对象（防孤儿文件）；视频 ≤100MB、封面 ≤5MB（Nginx `client_max_body_size 100m`）。
+- 小程序端：visitorId 为 BASE62 12 位随机串（本地 Storage），userId 优先、visitorId 兜底；请求统一走 `utils/api.js`（自动附带 visitorId）。
+
+### 现状
+
+- 全仓库**没有任何自动化测试**（无测试目录、Docker 构建 `-DskipTests`、管理后台 vitest 仅有依赖未使用）。新增测试属于引入新实践，先与用户确认。

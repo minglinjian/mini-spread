@@ -1244,7 +1244,8 @@ function report(userId, videoId, action) {
 
 | 组件 | 本地开发 | 腾讯云 CVM 生产 |
 |------|----------|-----------------|
-| Docker | 20+ | 20+（`yum install docker`） |
+| 操作系统 | macOS（Docker Desktop） | Ubuntu 22.04 |
+| Docker | 20+ | 20+（`apt install docker.io`） |
 | Docker Compose | v2 | v2 |
 | Node.js | 20+ | 20+（管理后台 `npm run build` 用，Vite 8 要求 ≥20.19） |
 | MySQL | 8.x（Docker 或裸装） | 8.x（CVM 裸装 / TencentDB） |
@@ -1333,15 +1334,19 @@ curl -k https://api.example.com/api/video/recommend?userId=1
 #### 1. CVM 初始化
 
 ```bash
-# 系统：CentOS 7.9 / Ubuntu 22.04
-# 安全组：开放 80、443（Nginx 容器）；3306、6379 仅内网
+# 系统：Ubuntu 22.04
+# 安全组入站规则（腾讯云控制台，默认拒绝，仅放行以下）：
+#   22   TCP   <本地公网IP>/32   允许   # 仅自己出口 IP 可 SSH；家宽 IP 会变，被锁时用 VNC 控制台改规则
+#   80   TCP   0.0.0.0/0        允许   # Nginx 容器
+#   443  TCP   0.0.0.0/0        允许   # Nginx 容器
+#   3306、6379 不放行：同机容器经 CVM 内网 IP 访问宿主机不经过安全组，无需放行（公网管理数据库请走 SSH 隧道）
 
-# 仅需安装 Docker 和 Node.js 20+
-yum install -y docker
+# 仅需安装 Docker 和 Node.js 20+（JDK/Maven 在构建镜像内，无需装）
+apt install -y docker.io docker-compose-v2
 
 # 安装 Node.js 20（Vite 8 要求 ≥20.19）
-curl -fsSL https://rpm.nodesource.com/setup_20.x | bash -
-yum install -y nodejs
+curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+apt install -y nodejs
 systemctl enable --now docker
 ```
 
@@ -1350,19 +1355,21 @@ systemctl enable --now docker
 #### 2. 安装和配置 MySQL
 
 ```bash
-yum install -y mysql-server
-systemctl enable --now mysqld
+apt install -y mysql-server
+systemctl enable --now mysql
 
-# 获取初始密码
-grep 'temporary password' /var/log/mysqld.log
-
-# 创建数据库和用户
-mysql -uroot -p <<SQL
+# Ubuntu 的 MySQL root 默认走 auth_socket 插件，sudo 免密进入
+sudo mysql <<SQL
 CREATE DATABASE mini_spread CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER 'mini_spread'@'%' IDENTIFIED BY '<强密码>';
 GRANT ALL ON mini_spread.* TO 'mini_spread'@'%';
 FLUSH PRIVILEGES;
 SQL
+
+# 容器经 CVM 内网 IP 访问宿主机，Ubuntu 默认只监听 127.0.0.1，必须放开
+# 公网防护依赖安全组（默认拒绝），bind-address 只决定监听范围
+sed -i 's/^bind-address.*/bind-address = 0.0.0.0/' /etc/mysql/mysql.conf.d/mysqld.cnf
+systemctl restart mysql
 
 # 导入表结构
 mysql -umini_spread -p mini_spread < backend/data/schema.sql
@@ -1371,13 +1378,15 @@ mysql -umini_spread -p mini_spread < backend/data/schema.sql
 #### 3. 安装和配置 Redis
 
 ```bash
-yum install -y epel-release && yum install -y redis
+# Ubuntu 22.04 官方源只有 Redis 6.x，项目要求 7.x，使用 Redis 官方 PPA
+add-apt-repository -y ppa:redislabs/redis
+apt update && apt install -y redis-server
 
-# 配置密码
-sed -i 's/^# requirepass .*/requirepass <强密码>/' /etc/redis.conf
-sed -i 's/^bind 127.0.0.1/bind 0.0.0.0/' /etc/redis.conf
+# 配置密码 + 放开监听（原因同 MySQL）
+sed -i 's/^# requirepass .*/requirepass <强密码>/' /etc/redis/redis.conf
+sed -i 's/^bind 127.0.0.1.*/bind 0.0.0.0/' /etc/redis/redis.conf
 
-systemctl enable --now redis
+systemctl enable --now redis-server
 ```
 
 #### 4. 配置 .env（生产）
@@ -1386,7 +1395,7 @@ systemctl enable --now redis
 cp .env.example .env
 # 编辑 .env:
 #   SPRING_PROFILES_ACTIVE=prod
-#   MYSQL_HOST=127.0.0.1            # CVM 内网 IP（同机用 127）
+#   MYSQL_HOST=10.0.0.4            # CVM 内网 IP（容器在桥接网络，连不到宿主机 127.0.0.1，必须用内网 IP）
 #   MYSQL_PASSWORD=<密码>
 #   REDIS_HOST=127.0.0.1
 #   REDIS_PASSWORD=<密码>
@@ -1444,6 +1453,30 @@ curl https://api.example.com/api/admin/video/list?page=1
 # 管理后台访问
 # https://api.example.com/admin/
 ```
+
+#### 9. （可选加固）启用 ufw 系统防火墙
+
+安全组之外的第二道防线（系统层）。当前生产仅靠安全组防护，可后续再启用。
+
+```bash
+# 顺序很重要：先放行所有必要规则，最后才 enable，否则 SSH/业务会断
+# 1) SSH：仅放行自己的出口 IP（被锁时用腾讯云 VNC 控制台改安全组）
+ufw allow from <本地公网IP> to any port 22 proto tcp
+
+# 2) 容器访问宿主机 MySQL/Redis：Docker 桥接网段，漏掉这步业务会断
+ufw allow from 172.16.0.0/12 to any port 3306 proto tcp
+ufw allow from 172.16.0.0/12 to any port 6379 proto tcp
+
+# 3) Docker 桥接转发依赖 FORWARD 放行
+sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="ACCEPT"/' /etc/default/ufw
+
+# 4) 默认拒绝所有入站，然后启用
+ufw default deny incoming
+ufw enable
+ufw status
+```
+
+> Docker 发布的端口（Nginx 的 80/443）走 iptables NAT，不受 ufw 规则管控，无需放行；ufw 在这里保护的是 MySQL/Redis 等宿主机裸装服务。
 
 ---
 
