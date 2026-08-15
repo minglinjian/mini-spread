@@ -43,6 +43,9 @@ Page({
   },
 
   onLoad() {
+    // 请求代次：用于丢弃过期响应（下拉刷新会使在途请求失效）
+    this._requestSeq = 0
+
     // 无 userId 也加载（visitorId 模式），userId 获取交给 app.js 状态机
     this.loadVideos()
   },
@@ -95,12 +98,30 @@ Page({
     const page = this.data.page
     const url = this.buildRecommendUrl(page)
 
+    // 请求代次：响应回来时若期间已有更新的请求（如下拉刷新），丢弃本次响应
+    const seq = ++this._requestSeq
+
     api.call('GET', url).then(data => {
+      // 过期响应：期间发生过下拉刷新等更新请求，直接丢弃
+      if (seq !== this._requestSeq) {
+        this.setData({ loadingMore: false })
+        return
+      }
+
       const newVideos = data.list || []
       const isFirstPage = page === 1
 
+      let videos
+      if (isFirstPage) {
+        videos = newVideos
+      } else {
+        // 追加前按 videoId 去重（防服务端并发竞态导致的边界重复）
+        const existingIds = new Set(this.data.videos.map(v => v.id))
+        videos = this.data.videos.concat(newVideos.filter(v => !existingIds.has(v.id)))
+      }
+
       this.setData({
-        videos: isFirstPage ? newVideos : this.data.videos.concat(newVideos),
+        videos,
         hasMore: data.hasMore !== false,
         loading: false,
         loadingMore: false
@@ -111,6 +132,7 @@ Page({
         this.reportFirstVideoExposure(newVideos)
       }
     }).catch(err => {
+      if (seq !== this._requestSeq) return
       console.error('加载视频失败:', err)
       this.setData({ loading: false, loadingMore: false })
       wx.showToast({ title: '加载失败', icon: 'none' })
@@ -197,11 +219,15 @@ Page({
     // 上报下拉刷新
     reporter.report(this.data.userId, null, 'refresh')
 
+    // 请求代次 +1：使在途的加载/刷新请求全部失效
+    const seq = ++this._requestSeq
+
     this.setData({
       page: 1,
       videos: [],
       hasMore: true,
-      currentIndex: 0
+      currentIndex: 0,
+      loadingMore: false
     })
 
     // 新一轮加载周期，重置"没有更多"提示标记
@@ -209,6 +235,12 @@ Page({
 
     // 加载完成后停止刷新动画
     api.call('GET', url).then(data => {
+      // 过期响应：期间触发了更新的请求，丢弃
+      if (seq !== this._requestSeq) {
+        wx.stopPullDownRefresh()
+        return
+      }
+
       const newVideos = data.list || []
 
       this.setData({
@@ -220,6 +252,7 @@ Page({
       // 刷新后 swiper current 重置不触发 bindchange，首条视频曝光补报
       this.reportFirstVideoExposure(newVideos)
     }).catch(err => {
+      if (seq !== this._requestSeq) return
       console.error('刷新失败:', err)
       wx.stopPullDownRefresh()
     })

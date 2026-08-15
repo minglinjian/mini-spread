@@ -45,7 +45,7 @@ SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run
 
 - 无 mvnw wrapper，用系统 Maven；`-s settings.xml` 指向各服务目录下的阿里云镜像配置（Docker 构建阶段自动复制，直跑需手动指定）。
 - dev profile（`application-dev.yml`）自带默认值：MySQL `localhost:3306/mini_spread`（root/root）、Redis `localhost:6379`、端口 8081~8085 固定、SQL 日志输出。
-- dev profile 下仍无默认值的配置（默认空串），需在 shell 中先导出：`WECHAT_SECRET`（user-service 登录必需）、`COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_BUCKET` / `COS_CDN_DOMAIN`（video-admin-service 上传必需）。
+- dev profile 下仍无默认值的配置（默认空串），需在 shell 中先导出：`WECHAT_SECRET`（user-service 登录必需）、`COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_BUCKET` / `COS_CDN_DOMAIN`（video-admin-service 上传必需）、`MINI_SPREAD_RECOMMEND_VALID_CATES`（video-recommend-service 推荐必需，空 = 拦截全部返回空列表）。
 - 直跑时管理后台 `npm run dev` 的代理（→localhost:8082）正对应此模式。
 
 ### 后端（Docker Compose，完整联调 / 与 CVM 同构）
@@ -98,6 +98,7 @@ Node.js ≥ 20.19（Vite 8 要求）。
 | Redis Key | 写入方 | 读取方 | 说明 |
 |---|---|---|---|
 | `video:popular` | job-service | recommend | 热门 top100 ZSet，score=播放数 |
+| `video:feature:{video_id}` | job-service | recommend | 视频特征 String(JSON: cate/keyword)，只写 status=1，每 10 分钟重写，TTL 7 天 |
 | `user:exposure:{uid}` / `visitor:exposure:{vid}` | log-service | recommend | 曝光去重 ZSet（上限 500，TTL 7 天） |
 | `user:history:{uid}` / `visitor:history:{vid}` | recommend | recommend | 下发去重 ZSet（上限 200，TTL 30 分钟） |
 
@@ -107,7 +108,7 @@ Node.js ≥ 20.19（Vite 8 要求）。
 
 ### 两条核心数据流
 
-- **C 端**：小程序 `wx.login` → user-service 调微信 `jscode2session` → 落 `t_user`；推荐 feed 召回**只读 Redis**（`video:popular`），MySQL 只做补全；行为上报 log-service 落库 → job-service 聚合 → 热门池。
+- **C 端**：小程序 `wx.login` → user-service 调微信 `jscode2session` → 落 `t_user`；推荐 feed 召回**只读 Redis**（`video:popular`），特征过滤读 `video:feature:{id}`（cate 白名单 `valid-cates`，fail-closed），MySQL 只做补全；行为上报 log-service 落库 → job-service 聚合 → 热门池。
 - **B 端**：JWT 登录 → `prepare-upload` 拿 COS 预签名 PUT URL（10 分钟有效）→ 浏览器直传 COS → `save` 写 `t_video_info`（status=0 未上架，人工审核后发布）。
 
 ## 开发约定

@@ -1,6 +1,8 @@
 package com.minispread.recommend.service.impl;
 
 import com.minispread.recommend.cache.VideoCache;
+import com.minispread.recommend.cache.VideoFeature;
+import com.minispread.recommend.config.RecallProperties;
 import com.minispread.recommend.dto.VideoVO;
 import com.minispread.recommend.entity.Video;
 import com.minispread.recommend.mapper.VideoMapper;
@@ -9,7 +11,6 @@ import com.minispread.recommend.service.RecommendService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -19,10 +20,13 @@ import java.util.stream.Collectors;
 /**
  * 视频推荐服务实现
  *
- * 两步流水线:
- * 步骤① 召回（只读 Redis）: 召回策略 → 合并去重 → 并发读取 4 份去重数据
- *        （user/visitor × exposure/history）过滤 → 分页切片
- * 步骤② 补全（读 MySQL）:   按 ID 查 t_video_info（JOIN t_video_stat 取计数）→ 按召回顺序重排 → 拼 CDN URL
+ * 三步流水线:
+ * 步骤①   召回（只读 Redis）: 召回策略 → 合并去重 → 并发读取 4 份去重数据
+ *          （user/visitor × exposure/history）过滤
+ * 步骤①.5 特征过滤（只读 Redis）: 分批 MGET video:feature:{id}，
+ *          cate ∈ valid-cates 白名单过滤（fail-closed），取前 2*size 个
+ * 步骤②   补全（读 MySQL）: 按 ID 查 t_video_info（JOIN t_video_stat 取计数，
+ *          status=1 复核）→ 按召回顺序重排 → 取前 size → 拼 CDN URL
  */
 @Slf4j
 @Service
@@ -32,6 +36,7 @@ public class RecommendServiceImpl implements RecommendService {
     private final VideoMapper videoMapper;
     private final VideoCache videoCache;
     private final RecallManager recallManager;
+    private final RecallProperties props;
 
     @Value("${mini-spread.cdn-domain}")
     private String cdnDomain;
@@ -51,39 +56,73 @@ public class RecommendServiceImpl implements RecommendService {
                 .filter(id -> !seenIds.contains(id))
                 .collect(Collectors.toList());
 
-        // 3. 取前 size 个（feed 语义: 已下发的靠历史去重，
-        //    不能按 page 偏移——历史过滤让 freshIds 每页缩短，偏移会错位）
-        List<Long> pageIds = freshIds.size() > size
-                ? new ArrayList<>(freshIds.subList(0, size))
-                : new ArrayList<>(freshIds);
+        // ============ 步骤①.5 特征过滤：只读 Redis ============
+        // 3. cate 白名单过滤（valid-cates 为空 = fail-closed 拦截全部）
+        List<Long> eligibleIds = filterByFeature(freshIds);
+
+        // 4. 取前 2*size 个（余量: 特征缓存最迟 10 分钟陈旧，刚下架的视频
+        //    会被步骤②的 MySQL status=1 拦截，多取一倍保证尽量填满 size）
+        int fetchCount = Math.min(2 * size, eligibleIds.size());
+        List<Long> fetchIds = new ArrayList<>(eligibleIds.subList(0, fetchCount));
 
         // ============ 步骤② 补全：读 MySQL ============
-        // 4. 按 ID 查询视频信息，按召回顺序重排（SQL IN 不保序）
-        Map<Long, Video> videoMap = pageIds.isEmpty()
+        // 5. 按 ID 查询视频信息，按召回顺序重排（SQL IN 不保序）
+        Map<Long, Video> videoMap = fetchIds.isEmpty()
                 ? Collections.emptyMap()
-                : videoMapper.selectByIdsIn(pageIds).stream()
+                : videoMapper.selectByIdsIn(fetchIds).stream()
                         .collect(Collectors.toMap(Video::getId, v -> v));
-        List<VideoVO> voList = pageIds.stream()
+        List<VideoVO> voList = fetchIds.stream()
                 .map(videoMap::get)
-                .filter(Objects::nonNull)   // MySQL 中不存在/已下架的丢弃
+                .filter(Objects::nonNull)   // MySQL 中不存在/已下架的丢弃（status 复核）
+                .limit(size)                // 从剩余的视频中选取 size 个
                 .map(v -> VideoVO.from(v, cdnDomain))
                 .collect(Collectors.toList());
 
-        // 5. 异步写入下发记录（key 选择: user 优先，无 user 用 visitor，只写一个）
-        if (!pageIds.isEmpty()) {
-            asyncAddHistory(userId, visitorId, pageIds);
+        // 6. 下发记录只写最终下发的 id（被特征/MySQL 过滤掉的不能记入，
+        //    否则用户会错过仍可推荐的候选）
+        List<Long> servedIds = voList.stream()
+                .map(VideoVO::getId)
+                .collect(Collectors.toList());
+        if (!servedIds.isEmpty()) {
+            addHistory(userId, visitorId, servedIds);
         }
 
-        boolean hasMore = freshIds.size() > size;
+        // 7. hasMore: 本页填满 size 且特征过滤后仍有剩余才算有更多。
+        //    前置条件防死循环: 当 MySQL 大量拦截导致本页未填满时，
+        //    剩余 eligible 大概率同样被拦，返回 false 让客户端停止翻页
+        boolean hasMore = voList.size() == size && eligibleIds.size() > size;
+
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("list", voList);
         result.put("page", page);
         result.put("size", size);
         result.put("hasMore", hasMore);
 
-        log.info("推荐视频: userId={}, visitorId={}, page={}, 候选 {} 条, 去重 {} 条, 返回 {} 条",
-                userId, visitorId, page, candidateIds.size(), seenIds.size(), voList.size());
+        log.info("推荐视频: userId={}, visitorId={}, page={}, 候选 {} 条, 去重 {} 条, 特征过滤后 {} 条, 返回 {} 条",
+                userId, visitorId, page, candidateIds.size(), seenIds.size(), eligibleIds.size(), voList.size());
         return result;
+    }
+
+    /**
+     * 特征过滤（只读 Redis）: 分批 MGET video:feature:{id}，
+     * 保留 cate ∈ valid-cates 的候选；key 缺失/解析失败/Redis 故障一律淘汰。
+     * valid-cates 为空 = fail-closed 拦截全部（配置必填）。
+     */
+    private List<Long> filterByFeature(List<Long> freshIds) {
+        if (freshIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<String> validCates = props.getValidCates() == null
+                ? Collections.emptySet()
+                : new HashSet<>(props.getValidCates());
+
+        Map<Long, VideoFeature> features = videoCache.getVideoFeatures(freshIds);
+        return freshIds.stream()
+                .filter(id -> {
+                    VideoFeature feature = features.get(id);
+                    return feature != null && validCates.contains(feature.getCate());
+                })
+                .collect(Collectors.toList());
     }
 
     /**
@@ -118,10 +157,12 @@ public class RecommendServiceImpl implements RecommendService {
     }
 
     /**
-     * 异步写入下发记录到 Redis
+     * 写入下发记录到 Redis
+     * 保持同步执行是有意为之：响应返回前下发记录必须已落 Redis，
+     * 否则并发请求可能读到未记录的下发数据而重复下发。
+     * 注意：不能加 @Async —— Spring 代理不拦截 this 自调用，加了也不生效。
      */
-    @Async
-    void asyncAddHistory(Long userId, String visitorId, List<Long> videoIds) {
+    void addHistory(Long userId, String visitorId, List<Long> videoIds) {
         videoCache.addSeenVideoIds(userId, visitorId, videoIds);
     }
 }

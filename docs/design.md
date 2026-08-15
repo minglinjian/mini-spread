@@ -80,6 +80,7 @@ job-service 内部:
   @Scheduled 定时任务 ──► 聚合 t_video_action_log
                        ──► 更新 t_video_stat 计数
                        ──► 写入 Redis video:popular
+                       ──► 写入 Redis video:feature:{id}（每 10 分钟，只写 status=1）
 ```
 
 > **部署方式**：5 个服务 + Nginx 通过 Docker Compose 运行在腾讯云 CVM，MySQL/Redis 裸装在 CVM（后续可平滑迁移 TencentDB）。COS Bucket 私有读写，上传通过预签名 URL 前端直传，下载/播放通过 CDN 回源鉴权访问。视频数据不经过 CVM，零带宽消耗。批量上传与 CVM 文件系统解耦：本地文件模式前端直传 COS，网络地址模式后端从 HTTP(S) URL 下载。job-service 纯后台运行，无 HTTP 端点。
@@ -90,9 +91,9 @@ job-service 内部:
 |------|------|------|-----------|
 | **用户服务** | 8081 | 用户登录、注册、新用户判断 | `t_user` |
 | **视频管理服务** | 8082 | 上传、下架、发布、修改、分页列表搜索、JWT 登录认证 | `t_video_info` |
-| **视频推荐服务** | 8083 | 个性化推荐（召回只读 Redis + ID 补全读 MySQL）、曝光/下发 ZSet 双通道去重过滤 | — |
+| **视频推荐服务** | 8083 | 个性化推荐（召回只读 Redis + 特征过滤读 Redis + ID 补全读 MySQL）、曝光/下发 ZSet 双通道去重过滤 | — |
 | **日志服务** | 8084 | 行为日志接收、异步写入；曝光额外实时写 Redis ZSet（不计数不统计） | `t_login_log`, `t_refresh_log`, `t_video_action_log` |
-| **定时任务服务** | 8085 | 定时聚合 t_video_action_log → upsert t_video_stat 计数 → 写 Redis 热门 ZSet | `t_video_stat` |
+| **定时任务服务** | 8085 | 定时聚合 t_video_action_log → upsert t_video_stat 计数 → 写 Redis 热门 ZSet；定时写视频特征缓存 video:feature:{id} | `t_video_stat` |
 
 ---
 
@@ -379,6 +380,16 @@ CSV: 标题,分类,关键词,标签,https://xx.com/covers/001.jpg,https://xx.com
 
 **推荐过滤**: 推荐时并发读取 4 份（user/visitor × exposure/history，CompletableFuture），合并去重后作为 history 过滤召回结果；每份读取失败独立降级为空集。
 
+### 视频特征缓存（Redis String）— job-service 写入，推荐服务只读
+
+| Key | 类型 | TTL | 说明 |
+|------|------|------|------|
+| `video:feature:{videoId}` | String (JSON) | 604800s (7d) | 视频特征 `{"cate":"..","keyword":".."}`（只写 status=1，JSON 不含 status） |
+
+- job-service `VideoFeatureJob` 每 10 分钟 keyset 分页全量重写（间隔 `job.feature.interval-ms`、每批 `job.feature.batch-size`、TTL `job.feature.ttl-seconds` 均可配）
+- 下架视频的陈旧 key 不主动清理：TTL 自然过期 + 推荐侧 MySQL status 复核兜底
+- 推荐服务按 `mini-spread.recommend.feature-batch-size` 分批 MGET 做分类白名单过滤；key 缺失/解析失败/读失败一律淘汰（fail-closed）
+
 ### 用户登录日志表 `t_login_log` — 日志服务管理
 
 | 字段 | 类型 | 说明 |
@@ -619,27 +630,35 @@ GET /api/video/recommend?userId=1&page=1&size=4
 }
 ```
 
-**两步流水线：**
+**三步流水线：**
 
 ```
 步骤① 召回（只读 Redis，禁止读 MySQL）
-  a. 并发读取 4 份去重数据（CompletableFuture）:
+  a. 召回策略依次召回 → 合并去重            → 候选 video_id
+  b. 并发读取 4 份去重数据（CompletableFuture）:
        user:exposure / visitor:exposure（ZSet）
        user:history / visitor:history（ZSet）
      → 合并去重为 history 集合
-  b. 召回策略依次召回 → 合并去重            → 候选 video_id
   c. 用 history 过滤候选（曝光过/下发过的不再出）
-  d. 取前 size 个（feed 语义，不按 page 偏移；page 记录本次会话请求次数，为后续内容打散/多样性策略预留）
+
+步骤①.5 特征过滤（只读 Redis）
+  d. 剩余 video_id 按 feature-batch-size 分批 MGET video:feature:{id}
+  e. 保留 cate ∈ valid-cates 的候选；key 缺失/JSON 解析失败/读失败 → 淘汰
+     valid-cates 为空 = 拦截全部（fail-closed，配置必填）
+  f. 取前 2*size 个（余量: 特征缓存最迟 10 分钟陈旧，下架视频靠步骤② MySQL status=1 拦截）
 
 步骤② 补全（读 MySQL）
-  e. SELECT v.*, COALESCE(s.like_count,0) AS like_count, COALESCE(s.share_count,0) AS share_count,
+  g. SELECT v.*, COALESCE(s.like_count,0) AS like_count, COALESCE(s.share_count,0) AS share_count,
        COALESCE(s.fav_count,0) AS fav_count, COALESCE(s.play_count,0) AS play_count
      FROM t_video_info v LEFT JOIN t_video_stat s ON v.id = s.id
-     WHERE v.status=1 AND v.id IN (切片ID)
-  f. Java 侧按召回顺序重排（SQL IN 不保序）
-  g. 拼 CDN URL → VideoVO 返回
-  h. 异步 ZADD user:history:{userId}（无 userId 用 visitor:history:{visitorId}，只写一个 key）
-     + 容量裁剪 200 + EXPIRE（TTL 1800s，均可配置）
+     WHERE v.status=1 AND v.id IN (2*size 个候选)
+  h. Java 侧按召回顺序重排（SQL IN 不保序），取前 size 个
+  i. 拼 CDN URL → VideoVO 返回
+  j. 同步 ZADD user:history:{userId}（无 userId 用 visitor:history:{visitorId}，只写一个 key）
+     —— 只写最终下发的 id；容量裁剪 200 + EXPIRE（TTL 1800s，均可配置）
+
+hasMore = 本页填满 size 且特征过滤后剩余数 > size
+  （按 eligible 数而非 history 过滤后数计算；未填满时返回 false 防客户端死循环翻页）
 ```
 
 **召回策略模块化**（可扩展）：
@@ -659,6 +678,8 @@ mini-spread:
   recommend:
     history-max-size: 200      # 下发记录 ZSet 最大容量（可配置）
     history-ttl-seconds: 1800  # 下发记录 ZSet TTL 秒（30 分钟，可配置）
+    valid-cates: ${MINI_SPREAD_RECOMMEND_VALID_CATES:}  # 分类白名单: dev/prod 写法一致（均无默认值）；空 = 拦截全部（fail-closed），取值由环境变量注入
+    feature-batch-size: 100    # 特征缓存 MGET 分批大小（可配置）
     recall:
       strategies:
         - name: popular        # 策略名 = RecallStrategy.name()
@@ -710,11 +731,14 @@ job-service/
 └── src/main/java/com/minispread/job/
     ├── JobServiceApplication.java  # @EnableScheduling，无 @RestController
     ├── config/RedisConfig.java     # Redis 连接配置
+    ├── config/JacksonConfig.java   # ObjectMapper Bean（无 web 依赖，需手动声明）
+    ├── dto/VideoFeature.java       # 特征缓存 JSON 结构
     └── schedule/
-        └── CountAggregateJob.java  # 每 5 分钟聚合 + 写 Redis
+        ├── CountAggregateJob.java  # 每 5 分钟聚合 + 写热门 ZSet
+        └── VideoFeatureJob.java    # 每 10 分钟写视频特征缓存
 ```
 
-#### 定时聚合逻辑
+#### 定时任务逻辑
 
 ```
 @Scheduled(fixedDelay=5min)
@@ -728,12 +752,22 @@ CountAggregateJob.aggregate()
   5. Redis ZADD video:popular (先 DEL 再批量 ZADD)
 ```
 
+```
+@Scheduled(fixedDelay=10min)
+VideoFeatureJob.refreshFeatures()
+  1. SELECT id, cate, keyword FROM t_video_info WHERE status = 1 AND id > ? ORDER BY id LIMIT ?
+     （keyset 分页替代 OFFSET，避免遍历期间数据变动翻页错位）
+  2. 每批 pipeline: SET video:feature:{id} {"cate":..,"keyword":..} EX 604800
+     （只写 status=1，JSON 不含 status；下架视频陈旧 key 靠 TTL 过期 + 推荐侧 MySQL 复核兜底）
+```
+
 #### 依赖
 
 | 依赖 | 用途 |
 |------|------|
-| JdbcTemplate | 读 t_video_action_log + upsert t_video_stat 计数 |
-| StringRedisTemplate | 写 Redis video:popular ZSet |
+| JdbcTemplate | 读 t_video_action_log + upsert t_video_stat 计数 + 分页读 t_video_info |
+| StringRedisTemplate | 写 Redis video:popular ZSet + video:feature:{id} 特征缓存 |
+| Jackson (`jackson-databind`) | 视频特征 JSON 序列化 |
 | MySQL 连接 | 同其他服务，共享 mini_spread 库 |
 | Redis 连接 | 同推荐服务，共享 Redis |
 
@@ -753,6 +787,10 @@ spring:
 job:
   aggregate:
     interval-ms: 300000  # 5 分钟
+  feature:
+    interval-ms: 600000  # 10 分钟
+    batch-size: 500      # keyset 分页每批条数
+    ttl-seconds: 604800  # 7 天
 ```
 
 ---
@@ -951,11 +989,14 @@ RecommendController
       步骤① 召回（只读 Redis）:
         → recallManager.recall() → 召回策略合并去重（视频 ID）
         → 并发读取 4 份去重 ZSet（user/visitor × exposure/history）→ 合并去重
-        → 过滤已曝光/已下发 → 取前 size 个（feed 语义）
+        → 过滤已曝光/已下发（feed 语义）
+      步骤①.5 特征过滤（只读 Redis）:
+        → videoCache.getVideoFeatures(freshIds) 分批 MGET video:feature:{id}
+        → cate ∈ valid-cates 白名单过滤（fail-closed）→ 取前 2*size 个
       步骤② 补全（读 MySQL）:
-        → videoMapper.selectByIdsIn(pageIds) → 按召回顺序重排
+        → videoMapper.selectByIdsIn(2*size 个候选) → 按召回顺序重排 → 取前 size
         → 拼接 CDN 域名 → VideoVO
-        → 异步 ZADD 下发记录（user 优先，无 user 用 visitor，只写一个 key）
+        → 同步 ZADD 下发记录（只写最终下发的 id；user 优先，无 user 用 visitor，只写一个 key）
 ```
 
 > 去重数据结构、召回策略与配置详见上文「三、视频推荐服务」API 设计。
