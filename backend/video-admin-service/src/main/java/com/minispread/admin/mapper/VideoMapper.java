@@ -16,7 +16,8 @@ public interface VideoMapper extends BaseMapper<Video> {
 
     /**
      * 分页搜索视频
-     * 支持按 ID 精确匹配、标题模糊搜索、分类精确匹配、状态过滤，按 created_at 倒序
+     * 支持按 ID 精确匹配、标题模糊搜索、分类精确匹配、状态过滤，
+     * 按 created_at 倒序，同秒并列时按 id 倒序（保证 LIMIT 翻页稳定不重不漏）
      */
     @Select("<script>" +
         "SELECT * FROM t_video_info " +
@@ -34,7 +35,7 @@ public interface VideoMapper extends BaseMapper<Video> {
         "    AND status = #{status}" +
         "  </if>" +
         "</where>" +
-        "ORDER BY created_at DESC " +
+        "ORDER BY created_at DESC, id DESC " +
         "LIMIT #{offset}, #{size}" +
         "</script>")
     List<Video> selectPageWithSearch(
