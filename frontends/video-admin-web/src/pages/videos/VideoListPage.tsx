@@ -115,29 +115,34 @@ export default function VideoListPage() {
       dataIndex: 'title',
       width: 200,
       ellipsis: true,
+      align: 'center',
     },
     {
       title: '分类',
       dataIndex: 'cate',
       width: 90,
       ellipsis: true,
+      align: 'center',
     },
     {
       title: '关键词',
       dataIndex: 'keyword',
       width: 140,
       ellipsis: true,
+      align: 'center',
     },
     {
       title: '标签',
       dataIndex: 'tags',
       width: 140,
       ellipsis: true,
+      align: 'center',
     },
     {
       title: '封面',
       dataIndex: 'coverUrl',
       width: 120,
+      align: 'center',
       render: (url: string, record: Video) => (
         <div
           style={{ position: 'relative', width: 80, height: 60, cursor: 'pointer' }}
@@ -182,18 +187,21 @@ export default function VideoListPage() {
       title: '上传时间',
       dataIndex: 'createdAt',
       width: 180,
+      align: 'center',
       render: (val: string) => dayjs(val).format('YYYY-MM-DD HH:mm:ss'),
     },
     {
       title: '最后编辑时间',
       dataIndex: 'updatedAt',
       width: 180,
+      align: 'center',
       render: (val: string) => dayjs(val).format('YYYY-MM-DD HH:mm:ss'),
     },
     {
       title: '操作',
       width: 180,
       fixed: 'right',
+      align: 'center',
       render: (_: unknown, record: Video) => (
         <Space>
           <Button type="link" size="small" onClick={() => handleEdit(record)}>
