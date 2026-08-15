@@ -27,6 +27,10 @@ spring:
 job:
   aggregate:
     interval-ms: 300000
+  feature:
+    interval-ms: 600000      # 视频特征缓存刷新间隔（毫秒，10 分钟）
+    batch-size: 500          # keyset 分页每批条数
+    ttl-seconds: 604800      # 特征缓存 TTL（秒，7 天）
 
 logging:
   level:

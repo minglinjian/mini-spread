@@ -45,6 +45,12 @@
             <artifactId>commons-pool2</artifactId>
         </dependency>
 
+        <!-- Jackson (JSON 序列化视频特征) — 版本由 spring-boot-starter-parent 管理 -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+
         <!-- Lombok -->
         <dependency>
             <groupId>org.projectlombok</groupId>
