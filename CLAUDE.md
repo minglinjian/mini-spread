@@ -128,7 +128,7 @@ Node.js ≥ 20.19（Vite 8 要求）。
 - 后端 Java 8 + Spring Boot 2.7.18：只能用 `javax.*`（非 `jakarta.*`），不可用 var/records/text blocks。
 - Redis 配置前缀必须用 `spring.redis.*`（Boot 2.7 语法），写错前缀会被静默忽略并回退 localhost。
 - 全库注释、文档、UI 文案、commit message 均为中文；commit 遵循 conventional commits（`feat:`/`refactor:`/`docs:`/`fix:` 等）。
-- **不自行 commit**：完成改动后停下、报告改动内容，等用户明确指示后再提交（用户控制提交时机与粒度；计划/流程文档中的"每任务 commit"步骤同样先确认）。
+- **提交纪律**：可以自行 commit，不必每次停下等指示；但一次任务若产生了多个提交，任务完成后必须把该任务的多个提交合并成一个（`git reset --soft` 后重新 commit；合并前确认未推送，已推送则先征询用户）。与任务无关的既有未提交改动不并入任务提交。
 - 改动业务代码前，先分析根因并与用户确认后再动手。
 
 ### 业务规则要点
