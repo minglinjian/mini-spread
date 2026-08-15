@@ -34,6 +34,8 @@ mini-spread:
   recommend:
     history-max-size: 200        # 下发记录 ZSet 最大容量
     history-ttl-seconds: 1800    # 下发记录 ZSet TTL（秒，30 分钟）
+    valid-cates: ${MINI_SPREAD_RECOMMEND_VALID_CATES:}  # 与 dev 同机制: 环境变量注入；未配置 = 空 = 拦截全部（fail-closed）
+    feature-batch-size: 100   # 特征缓存 MGET 分批大小
     recall:
       strategies:
         - name: popular
