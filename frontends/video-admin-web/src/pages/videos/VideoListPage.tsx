@@ -108,6 +108,7 @@ export default function VideoListPage() {
       title: 'ID',
       dataIndex: 'id',
       width: 80,
+      align: 'center',
     },
     {
       title: '标题',
@@ -169,6 +170,7 @@ export default function VideoListPage() {
       title: '状态',
       dataIndex: 'status',
       width: 80,
+      align: 'center',
       render: (status: number) =>
         status === 1 ? (
           <Tag color="green">已发布</Tag>
@@ -191,6 +193,7 @@ export default function VideoListPage() {
     {
       title: '操作',
       width: 180,
+      fixed: 'right',
       render: (_: unknown, record: Video) => (
         <Space>
           <Button type="link" size="small" onClick={() => handleEdit(record)}>
@@ -212,53 +215,65 @@ export default function VideoListPage() {
 
   return (
     <div>
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
-        <Space>
-          <Input
-            placeholder="视频ID"
-            value={searchId ?? ''}
-            onChange={(e) => {
-              const v = e.target.value;
-              setSearchId(v ? Number(v) : undefined);
-            }}
-            onPressEnter={handleSearch}
-            style={{ width: 120 }}
-            allowClear
-          />
-          <Input
-            placeholder="标题（模糊搜索）"
-            value={searchTitle}
-            onChange={(e) => setSearchTitle(e.target.value)}
-            onPressEnter={handleSearch}
-            style={{ width: 200 }}
-            prefix={<SearchOutlined />}
-            allowClear
-          />
-          <Input
-            placeholder="分类ID（精确匹配）"
-            value={cateFilter}
-            onChange={(e) => setCateFilter(e.target.value)}
-            onPressEnter={handleSearch}
-            style={{ width: 160 }}
-            allowClear
-          />
-          <Select
-            placeholder="全部状态"
-            value={statusFilter}
-            onChange={handleStatusChange}
-            allowClear
-            style={{ width: 120 }}
-            options={[
-              { value: 1, label: '已发布' },
-              { value: 0, label: '未上架' },
-            ]}
-          />
-          <Button type="primary" onClick={handleSearch}>
-            搜索
-          </Button>
-          <Button onClick={handleReset}>重置</Button>
-        </Space>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/videos/upload')}>
+      {/* 搜索工具栏：一行排列、垂直居中、窄屏自动换行 */}
+      <div
+        style={{
+          marginBottom: 16,
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: 8,
+        }}
+      >
+        <Input
+          placeholder="视频ID"
+          value={searchId ?? ''}
+          onChange={(e) => {
+            const v = e.target.value;
+            setSearchId(v ? Number(v) : undefined);
+          }}
+          onPressEnter={handleSearch}
+          style={{ width: 120 }}
+          allowClear
+        />
+        <Input
+          placeholder="标题（模糊搜索）"
+          value={searchTitle}
+          onChange={(e) => setSearchTitle(e.target.value)}
+          onPressEnter={handleSearch}
+          style={{ width: 200 }}
+          prefix={<SearchOutlined />}
+          allowClear
+        />
+        <Input
+          placeholder="分类ID（精确匹配）"
+          value={cateFilter}
+          onChange={(e) => setCateFilter(e.target.value)}
+          onPressEnter={handleSearch}
+          style={{ width: 160 }}
+          allowClear
+        />
+        <Select
+          placeholder="全部状态"
+          value={statusFilter}
+          onChange={handleStatusChange}
+          allowClear
+          style={{ width: 120 }}
+          options={[
+            { value: 1, label: '已发布' },
+            { value: 0, label: '未上架' },
+          ]}
+        />
+        <Button type="primary" onClick={handleSearch}>
+          搜索
+        </Button>
+        <Button onClick={handleReset}>重置</Button>
+        <Button
+          type="primary"
+          icon={<PlusOutlined />}
+          onClick={() => navigate('/videos/upload')}
+          style={{ marginLeft: 'auto' }}
+        >
           上传视频
         </Button>
       </div>
@@ -268,6 +283,7 @@ export default function VideoListPage() {
         dataSource={data}
         rowKey="id"
         loading={loading}
+        scroll={{ x: 1400 }}
         pagination={{
           current: page,
           total: total,

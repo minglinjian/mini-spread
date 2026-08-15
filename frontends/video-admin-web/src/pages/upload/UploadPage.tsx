@@ -116,22 +116,6 @@ export default function UploadPage() {
         </Form.Item>
 
         <Form.Item
-          label="视频文件"
-          required
-          rules={[{ required: true, message: '请选择视频文件' }]}
-        >
-          <Upload
-            beforeUpload={beforeVideoUpload}
-            showUploadList={true}
-            accept="video/mp4"
-            maxCount={1}
-            onRemove={() => setVideoFile(null)}
-          >
-            <Button icon={<UploadOutlined />}>选择视频文件 (MP4, ≤100MB)</Button>
-          </Upload>
-        </Form.Item>
-
-        <Form.Item
           label="封面文件"
           required
           rules={[{ required: true, message: '请选择封面文件' }]}
@@ -144,6 +128,22 @@ export default function UploadPage() {
             onRemove={() => setCoverFile(null)}
           >
             <Button icon={<UploadOutlined />}>选择封面文件 (JPG/PNG, ≤5MB)</Button>
+          </Upload>
+        </Form.Item>
+
+        <Form.Item
+          label="视频文件"
+          required
+          rules={[{ required: true, message: '请选择视频文件' }]}
+        >
+          <Upload
+            beforeUpload={beforeVideoUpload}
+            showUploadList={true}
+            accept="video/mp4"
+            maxCount={1}
+            onRemove={() => setVideoFile(null)}
+          >
+            <Button icon={<UploadOutlined />}>选择视频文件 (MP4, ≤100MB)</Button>
           </Upload>
         </Form.Item>
 
