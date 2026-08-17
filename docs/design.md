@@ -1222,7 +1222,7 @@ function report(userId, videoId, action) {
 |------|------|
 | `pages/index` | swiper 纵向视频流，下拉刷新，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId（加载更多/下拉刷新自然带上）；userId 与 visitorId 皆无时展示"重新登录"拦截视图（app 通知进入/解锁） |
 | `components/video-card` | 播放/暂停切换（抖音式：暂停居中 ▶、点画面暂停）、封面、拖拽进度条 + 时间显示（seek）、标题两行省略 + 底部渐变遮罩 |
-| `components/action-bar` | 点赞/收藏/分享 按钮 + 上报 |
+| `components/action-bar` | 点赞/收藏/分享按钮（抖音式 URL 编码 SVG data-URI 描边图标 + 激活态彩色实心 + 回弹动效）+ 上报 |
 
 ### 核心交互的 API 调用映射
 

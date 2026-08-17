@@ -9,25 +9,19 @@
 <view class="action-bar">
   <!-- 点赞 -->
   <view class="action-item" bindtap="onLike">
-    <view class="icon-wrapper {{isLiked ? 'liked' : ''}}">
-      <text class="icon">♥</text>
-    </view>
+    <view class="icon-heart {{isLiked ? 'liked' : ''}} {{likePop ? 'pop' : ''}}"></view>
     <text class="count">{{displayLikeCount}}</text>
   </view>
 
   <!-- 收藏 -->
   <view class="action-item" bindtap="onFav">
-    <view class="icon-wrapper {{isFaved ? 'faved' : ''}}">
-      <text class="icon">⭐</text>
-    </view>
+    <view class="icon-star {{isFaved ? 'faved' : ''}} {{favPop ? 'pop' : ''}}"></view>
     <text class="count">{{displayFavCount}}</text>
   </view>
 
   <!-- 分享 -->
   <view class="action-item" bindtap="onShare">
-    <view class="icon-wrapper">
-      <text class="icon">↗</text>
-    </view>
+    <view class="icon-share"></view>
     <text class="count">{{video.shareCount || 0}}</text>
   </view>
 </view>

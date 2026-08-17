@@ -1,11 +1,12 @@
 /**
  * action-bar 样式
- * 固定在屏幕右侧，垂直排列
+ * 抖音式: 无衬底白色描边 SVG 图标（URL 编码 data-URI 内联）+ 激活态彩色实心 + 回弹动效
+ * 定位: 悬浮画面右侧，底部与左下标题区对齐、位于进度条上方
  */
 .action-bar {
   position: absolute;
-  right: 20rpx;
-  bottom: 200rpx;
+  right: 16rpx;
+  bottom: calc(108rpx + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -17,47 +18,66 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin-bottom: 40rpx;
+  margin-bottom: 32rpx;
 }
 
-/* 图标容器 */
-.icon-wrapper {
-  width: 80rpx;
-  height: 80rpx;
-  border-radius: 50%;
-  background-color: rgba(0, 0, 0, 0.4);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  margin-bottom: 8rpx;
+.action-item:last-child {
+  margin-bottom: 0;
 }
 
-.icon {
-  color: #ffffff;
-  font-size: 40rpx;
+/* 图标公共尺寸（SVG data-URI 内联，避免字符图标跨机型渲染不一致） */
+.icon-heart,
+.icon-star,
+.icon-share {
+  width: 48rpx;
+  height: 48rpx;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
 }
 
-/* 点赞激活态 */
-.icon-wrapper.liked {
-  background-color: rgba(255, 80, 80, 0.6);
+/* 点赞: 白色描边心形 */
+.icon-heart {
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Cpath%20d='M24%2041%20C9%2031%204%2023%204%2015%20C4%209.5%208.5%205%2014%205%20C19%205%2023%208%2024%2012%20C25%208%2029%205%2034%205%20C39.5%205%2044%209.5%2044%2015%20C44%2023%2039%2031%2024%2041%20Z'%20fill='none'%20stroke='%23ffffff'%20stroke-width='3'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
-.icon-wrapper.liked .icon {
-  color: #ff4444;
+/* 点赞激活: 抖音红 #fe2c55 实心 */
+.icon-heart.liked {
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Cpath%20d='M24%2041%20C9%2031%204%2023%204%2015%20C4%209.5%208.5%205%2014%205%20C19%205%2023%208%2024%2012%20C25%208%2029%205%2034%205%20C39.5%205%2044%209.5%2044%2015%20C44%2023%2039%2031%2024%2041%20Z'%20fill='%23fe2c55'%20stroke='none'%20stroke-width='0'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
-/* 收藏激活态 */
-.icon-wrapper.faved {
-  background-color: rgba(255, 200, 50, 0.4);
+/* 收藏: 白色描边星形 */
+.icon-star {
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Cpath%20d='M24.00%208.00%20L27.94%2018.58%20L39.22%2019.06%20L30.37%2026.07%20L33.40%2036.94%20L24.00%2030.70%20L14.60%2036.94%20L17.63%2026.07%20L8.78%2019.06%20L20.06%2018.58%20Z'%20fill='none'%20stroke='%23ffffff'%20stroke-width='3'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
-.icon-wrapper.faved .icon {
-  color: #ffc832;
+/* 收藏激活: 金黄 #ffc832 实心 */
+.icon-star.faved {
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Cpath%20d='M24.00%208.00%20L27.94%2018.58%20L39.22%2019.06%20L30.37%2026.07%20L33.40%2036.94%20L24.00%2030.70%20L14.60%2036.94%20L17.63%2026.07%20L8.78%2019.06%20L20.06%2018.58%20Z'%20fill='%23ffc832'%20stroke='none'%20stroke-width='0'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* 分享: 白色描边弧形箭头（无激活态） */
+.icon-share {
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Cpath%20d='M12%2031%20C14%2019%2022%2013%2034%2012%20M26.27%209.93%20L34%2012%20L31.93%204.27'%20fill='none'%20stroke='%23ffffff'%20stroke-width='3'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 /* 计数文字 */
 .count {
+  margin-top: 8rpx;
   color: #ffffff;
-  font-size: 22rpx;
+  font-size: 20rpx;
+  line-height: 1;
   text-shadow: 0 1rpx 2rpx rgba(0, 0, 0, 0.5);
+}
+
+/* 点赞/收藏回弹动效（抖音式 scale 1→1.3→0.92→1） */
+@keyframes pop {
+  0%   { transform: scale(1); }
+  40%  { transform: scale(1.3); }
+  70%  { transform: scale(0.92); }
+  100% { transform: scale(1); }
+}
+
+.icon-heart.pop,
+.icon-star.pop {
+  animation: pop 0.25s ease-out;
 }

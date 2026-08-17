@@ -25,6 +25,16 @@ Component({
     }
   },
 
+  lifetimes: {
+    /**
+     * 组件销毁时清理动效定时器，避免对已卸载组件 setData 产生警告
+     */
+    detached() {
+      clearTimeout(this._likePopTimer)
+      clearTimeout(this._favPopTimer)
+    }
+  },
+
   data: {
     /** 是否已点赞 */
     isLiked: false,
@@ -36,7 +46,13 @@ Component({
     displayLikeCount: 0,
 
     /** 展示用的收藏数 */
-    displayFavCount: 0
+    displayFavCount: 0,
+
+    /** 点赞回弹动效开关（点击置 true，300ms 后复位，连续点击可重复触发） */
+    likePop: false,
+
+    /** 收藏回弹动效开关 */
+    favPop: false
   },
 
   /**
@@ -68,6 +84,16 @@ Component({
         displayLikeCount: Math.max(0, count)
       })
 
+      // 触发回弹动效：先移除再添加动画类，保证快速连点每次都能重放
+      // （300ms 后复位，间隔超过 300ms 的点击同样重新触发）
+      this.setData({ likePop: false }, () => {
+        this.setData({ likePop: true })
+      })
+      clearTimeout(this._likePopTimer)
+      this._likePopTimer = setTimeout(() => {
+        this.setData({ likePop: false })
+      }, 300)
+
       // 上报日志（点赞计数由推荐服务定时任务从日志表聚合）
       reporter.report(this.properties.userId, this.properties.video.id, 'like')
     },
@@ -83,6 +109,16 @@ Component({
         isFaved: faved,
         displayFavCount: Math.max(0, count)
       })
+
+      // 触发回弹动效：先移除再添加动画类，保证快速连点每次都能重放
+      // （300ms 后复位，间隔超过 300ms 的点击同样重新触发）
+      this.setData({ favPop: false }, () => {
+        this.setData({ favPop: true })
+      })
+      clearTimeout(this._favPopTimer)
+      this._favPopTimer = setTimeout(() => {
+        this.setData({ favPop: false })
+      }, 300)
 
       reporter.report(this.properties.userId, this.properties.video.id, 'fav')
     },
