@@ -135,7 +135,7 @@ Node.js ≥ 20.19（Vite 8 要求）。
 
 - 统一响应 envelope `{code, data}`；业务错误也返回 HTTP 200 + 非 200 code（小程序 `utils/api.js` 只认 `statusCode===200 && code===200`）。
 - 推荐接口 `page` 参数**不参与分页切片**（feed 语义靠 exposure/history 去重），仅回显并记录会话请求次数，为后续内容打散/多样性策略预留 —— 不要当"无用参数"清理。
-- `t_video_info.status`：1 已发布 / 0 未上架（上传默认 0，人工审核后手动发布；下架即置 0）；动作枚举 `exposure/play/like/share/fav/click`（另有 `login`/`refresh` 用于日志表）。
+- `t_video_info.status`：1 已发布 / 0 未上架（上传默认 0，人工审核后手动发布；下架即置 0）；动作枚举 `exposure/play/share/click`（另有 `login`/`refresh` 用于日志表）。
 - 管理后台：JWT 24h 过期、单管理员账号（来自 `.env`）；批量上传 CSV 为 UTF-8/逗号分隔/无表头/6 列（标题,分类,关键词,标签,封面,视频），COS 上传成功后才写库、失败清理已传对象（防孤儿文件）；cate 为分类 ID（离线映射，后端不做校验）；视频 ≤100MB、封面 ≤5MB（Nginx `client_max_body_size 100m`）。
 - 小程序端：visitorId 为 BASE62 12 位随机串（本地 Storage），userId 优先、visitorId 兜底；请求统一走 `utils/api.js`（自动附带 visitorId）。
 

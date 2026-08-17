@@ -68,9 +68,7 @@ CREATE TABLE IF NOT EXISTS t_video_info (
 
 CREATE TABLE IF NOT EXISTS t_video_stat (
     id          BIGINT          NOT NULL                 COMMENT '视频ID，对应 t_video_info.id',
-    like_count  INT             NOT NULL DEFAULT 0       COMMENT '点赞数(定时聚合)',
     share_count INT             NOT NULL DEFAULT 0       COMMENT '分享数(定时聚合)',
-    fav_count   INT             NOT NULL DEFAULT 0       COMMENT '收藏数(定时聚合)',
     play_count  INT             NOT NULL DEFAULT 0       COMMENT '播放数(定时聚合)',
     updated_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后聚合时间',
     PRIMARY KEY (id)
@@ -112,7 +110,7 @@ CREATE TABLE IF NOT EXISTS t_video_action_log (
     id          BIGINT          NOT NULL AUTO_INCREMENT  COMMENT '日志ID',
     user_id     BIGINT          NOT NULL                 COMMENT '用户ID',
     video_id    BIGINT          NOT NULL                 COMMENT '视频ID',
-    action      VARCHAR(32)     NOT NULL                 COMMENT '行为: exposure/play/like/share/fav/click',
+    action      VARCHAR(32)     NOT NULL                 COMMENT '行为: exposure/play/share/click',
     visitor_id  VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '访客ID（BASE62随机串，长度可配）',
     ip          VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '客户端IP',
     created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '上报时间',

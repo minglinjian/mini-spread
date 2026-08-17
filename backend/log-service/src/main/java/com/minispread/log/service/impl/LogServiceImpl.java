@@ -59,7 +59,7 @@ public class LogServiceImpl implements LogService {
                 break;
 
             default:
-                // 视频行为日志: exposure / play / like / share / fav / click
+                // 视频行为日志: exposure / play / share / click
                 Long vid = (videoId != null && videoId > 0) ? videoId : 0L;
                 videoActionLogMapper.insert(new VideoActionLog(userId, vid, action, visitorId, ip));
                 log.debug("视频行为日志已写入: userId={}, videoId={}, action={}, visitorId={}, ip={}",

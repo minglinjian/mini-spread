@@ -1,24 +1,12 @@
 <!--
   action-bar 组件
-  视频右侧操作栏: 点赞 / 收藏 / 分享
+  视频右侧操作栏: 分享
 
   props:
-    video  — 视频数据 { id, likeCount, shareCount, favCount }
+    video  — 视频数据 { id, shareCount }
     userId — 当前用户ID
 -->
 <view class="action-bar">
-  <!-- 点赞 -->
-  <view class="action-item" bindtap="onLike">
-    <view class="icon-heart {{isLiked ? 'liked' : ''}} {{likePop ? 'pop' : ''}}"></view>
-    <text class="count">{{displayLikeCount}}</text>
-  </view>
-
-  <!-- 收藏 -->
-  <view class="action-item" bindtap="onFav">
-    <view class="icon-star {{isFaved ? 'faved' : ''}} {{favPop ? 'pop' : ''}}"></view>
-    <text class="count">{{displayFavCount}}</text>
-  </view>
-
   <!-- 分享 -->
   <view class="action-item" bindtap="onShare">
     <view class="icon-share"></view>

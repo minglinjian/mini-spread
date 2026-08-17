@@ -40,7 +40,7 @@
         bind:click="onVideoClick"
       />
 
-      <!-- 右侧操作栏: 点赞/收藏/分享 -->
+      <!-- 右侧操作栏: 分享 -->
       <action-bar
         video="{{item}}"
         userId="{{userId}}"

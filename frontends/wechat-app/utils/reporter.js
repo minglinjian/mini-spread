@@ -8,9 +8,7 @@
  *   exposure — 视频曝光（swiper 切换到该视频）
  *   play     — 视频开始播放
  *   click    — 点击视频
- *   like     — 点赞
  *   share    — 分享
- *   fav      — 收藏
  */
 const api = require('./api')
 

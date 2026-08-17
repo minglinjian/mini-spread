@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
 
 /**
  * 视频行为日志 — 映射 t_video_action_log
- * 与视频ID关联: exposure / play / like / share / fav / click
+ * 与视频ID关联: exposure / play / share / click
  * 供推荐服务定时任务聚合计数
  */
 @Data
@@ -26,7 +26,7 @@ public class VideoActionLog {
     private Long videoId;
 
     /**
-     * 行为类型: exposure / play / like / share / fav / click
+     * 行为类型: exposure / play / share / click
      */
     private String action;
 

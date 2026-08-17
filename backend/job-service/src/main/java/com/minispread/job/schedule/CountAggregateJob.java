@@ -15,7 +15,7 @@ import java.util.Map;
  * 计数聚合定时任务
  *
  * 每 5 分钟执行一次:
- * 1. 从 t_video_action_log 聚合 play/like/share/fav 计数
+ * 1. 从 t_video_action_log 聚合 play/share 计数
  * 2. upsert 写入 t_video_stat 对应计数字段
  * 3. JOIN t_video_info/t_video_stat 按 play_count 重建 Redis 热门 ZSet
  *
@@ -66,21 +66,17 @@ public class CountAggregateJob {
                 Long videoId = entry.getKey();
                 Map<String, Integer> stats = entry.getValue();
 
-                int likes = stats.getOrDefault("like", 0);
                 int shares = stats.getOrDefault("share", 0);
-                int favs = stats.getOrDefault("fav", 0);
                 int plays = stats.getOrDefault("play", 0);
 
                 jdbcTemplate.update(
-                        "INSERT INTO t_video_stat (id, like_count, share_count, fav_count, play_count) " +
-                                "SELECT ?, ?, ?, ?, ? " +
+                        "INSERT INTO t_video_stat (id, share_count, play_count) " +
+                                "SELECT ?, ?, ? " +
                                 "WHERE EXISTS (SELECT 1 FROM t_video_info i WHERE i.id = ?) " +
                                 "ON DUPLICATE KEY UPDATE " +
-                                "like_count = VALUES(like_count), " +
                                 "share_count = VALUES(share_count), " +
-                                "fav_count = VALUES(fav_count), " +
                                 "play_count = VALUES(play_count)",
-                        videoId, likes, shares, favs, plays, videoId);
+                        videoId, shares, plays, videoId);
             }
 
             // 4. 重建 Redis 热门 ZSet（按 play_count 排序，只取已发布视频）

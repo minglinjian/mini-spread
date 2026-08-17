@@ -4,7 +4,7 @@
 
 一个类抖音短视频流的微信小程序 + PC Web 视频管理后台学习项目。
 
-- **微信小程序端（wechat-app）**：用户以全屏滑动方式浏览视频流，支持播放、点赞、收藏、分享，所有行为上报日志。
+- **微信小程序端（wechat-app）**：用户以全屏滑动方式浏览视频流，支持播放、分享，所有行为上报日志。
 - **管理后台（video-admin-web）**：管理员在 PC Web 端管理视频，支持上传、编辑、发布/下架、分页列表、ID/标题搜索、状态过滤，JWT 认证登录。
 
 前后端分离，后端拆分为 5 个独立微服务，服务间无直接 REST 调用。
@@ -345,9 +345,7 @@ CSV: 标题,分类,关键词,标签,https://xx.com/covers/001.jpg,https://xx.com
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | id | BIGINT PK | 视频ID（对应 t_video_info.id，非自增） |
-| like_count | INT DEFAULT 0 | 点赞数（job-service 定时聚合） |
 | share_count | INT DEFAULT 0 | 分享数（job-service 定时聚合） |
-| fav_count | INT DEFAULT 0 | 收藏数（job-service 定时聚合） |
 | play_count | INT DEFAULT 0 | 播放数（job-service 定时聚合） |
 | updated_at | DATETIME | 最后聚合时间 |
 
@@ -421,7 +419,7 @@ CSV: 标题,分类,关键词,标签,https://xx.com/covers/001.jpg,https://xx.com
 | id | BIGINT PK | 自增主键 |
 | user_id | BIGINT | 用户 |
 | video_id | BIGINT | 视频 |
-| action | VARCHAR(32) | exposure / play / like / share / fav / click |
+| action | VARCHAR(32) | exposure / play / share / click |
 | visitor_id | VARCHAR(64) | 访客ID |
 | ip | VARCHAR(64) | 客户端IP |
 | created_at | DATETIME | 上报时间 |
@@ -622,8 +620,7 @@ GET /api/video/recommend?userId=1&page=1&size=4
       "coverUrl": "https://cdn.example.com/covers/1.jpg",
       "videoUrl": "https://cdn.example.com/videos/1.mp4",
       "duration": 30,
-      "likeCount": 100, "shareCount": 50,
-      "favCount": 30, "playCount": 1000
+      "shareCount": 50, "playCount": 1000
     }],
     "page": 1, "size": 4, "hasMore": true
   }
@@ -648,8 +645,7 @@ GET /api/video/recommend?userId=1&page=1&size=4
   f. 取前 2*size 个（余量: 特征缓存最迟 10 分钟陈旧，下架视频靠步骤② MySQL status=1 拦截）
 
 步骤② 补全（读 MySQL）
-  g. SELECT v.*, COALESCE(s.like_count,0) AS like_count, COALESCE(s.share_count,0) AS share_count,
-       COALESCE(s.fav_count,0) AS fav_count, COALESCE(s.play_count,0) AS play_count
+  g. SELECT v.*, COALESCE(s.share_count,0) AS share_count, COALESCE(s.play_count,0) AS play_count
      FROM t_video_info v LEFT JOIN t_video_stat s ON v.id = s.id
      WHERE v.status=1 AND v.id IN (2*size 个候选)
   h. Java 侧按召回顺序重排（SQL IN 不保序），取前 size 个
@@ -744,9 +740,9 @@ job-service/
 @Scheduled(fixedDelay=5min)
 CountAggregateJob.aggregate()
   1. SELECT video_id, action, COUNT(*) FROM t_video_action_log GROUP BY video_id, action
-  2. 按 video_id 汇总 like/share/fav/play 次数
-  3. INSERT INTO t_video_stat (id, like_count, share_count, fav_count, play_count)
-     VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE like_count=VALUES(like_count), ...（新视频无统计行，纯 UPDATE 会漏写）
+  2. 按 video_id 汇总 share/play 次数
+  3. INSERT INTO t_video_stat (id, share_count, play_count)
+     VALUES (?,?,?) ON DUPLICATE KEY UPDATE share_count=VALUES(share_count), play_count=VALUES(play_count)（新视频无统计行，纯 UPDATE 会漏写）
   4. SELECT v.id, COALESCE(s.play_count,0) AS play_count FROM t_video_info v
      LEFT JOIN t_video_stat s ON v.id = s.id WHERE v.status=1 ORDER BY play_count DESC LIMIT 100
   5. Redis ZADD video:popular (先 DEL 再批量 ZADD)
@@ -1222,7 +1218,7 @@ function report(userId, videoId, action) {
 |------|------|
 | `pages/index` | swiper 纵向视频流，下拉刷新，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId（加载更多/下拉刷新自然带上）；userId 与 visitorId 皆无时展示"重新登录"拦截视图（app 通知进入/解锁） |
 | `components/video-card` | 播放/暂停切换（抖音式：暂停居中 ▶、点画面暂停）、封面、拖拽进度条 + 时间显示（seek）、标题两行省略 + 底部渐变遮罩 |
-| `components/action-bar` | 点赞/收藏/分享按钮（抖音式 URL 编码 SVG data-URI 描边图标 + 激活态彩色实心 + 回弹动效）+ 上报 |
+| `components/action-bar` | 分享按钮（抖音式 URL 编码 SVG data-URI 弧形箭头图标 + 计数）+ 上报 |
 
 ### 核心交互的 API 调用映射
 
@@ -1232,7 +1228,7 @@ function report(userId, videoId, action) {
 | 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...&page=...&size=...')`（无 userId 不传该参数；api.js 自动附 visitorId，参与曝光/下发去重合并过滤） |
 | 滑动曝光 | `reporter.report(userId, videoId, 'exposure')`（log-service 实时写 Redis 曝光 ZSet；visitorId 模式 userId 为空仍上报） |
 | 下拉刷新 | `reporter.report(userId, null, 'refresh')` |
-| 点赞/收藏/分享/播放 | `reporter.report(userId, videoId, action)`（visitorId 模式 userId 为空仍上报） |
+| 分享/播放 | `reporter.report(userId, videoId, action)`（visitorId 模式 userId 为空仍上报） |
 
 ---
 

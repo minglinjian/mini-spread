@@ -32,9 +32,7 @@ public class LogController {
      *   refresh  — 下拉刷新（仅 userId，与视频无关）
      *   exposure — 视频曝光
      *   play     — 视频播放
-     *   like     — 点赞
      *   share    — 分享
-     *   fav      — 收藏
      *   click    — 点击
      */
     @PostMapping("/action")

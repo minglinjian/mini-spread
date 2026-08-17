@@ -23,7 +23,7 @@ public class ActionRequest {
      * 行为类型:
      * - login     → t_login_log
      * - refresh   → t_refresh_log
-     * - exposure/play/like/share/fav/click → t_video_action_log
+     * - exposure/play/share/click → t_video_action_log
      */
     private String action;
 

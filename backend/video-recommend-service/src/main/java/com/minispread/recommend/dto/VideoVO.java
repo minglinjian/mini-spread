@@ -6,7 +6,7 @@ import lombok.Data;
 
 /**
  * 视频视图对象 — 返回给前端的视频数据
- * 本地路径转为完整 URL；响应字段与旧版完全一致（含计数，不含 cate/keyword/tags）
+ * 本地路径转为完整 URL；响应含播放/分享计数，不含 cate/keyword/tags
  */
 @Data
 @AllArgsConstructor
@@ -17,9 +17,7 @@ public class VideoVO {
     private String coverUrl;       // 完整封面 URL
     private String videoUrl;       // 完整视频 URL
     private Integer duration;
-    private Integer likeCount;
     private Integer shareCount;
-    private Integer favCount;
     private Integer playCount;
 
     /**
@@ -32,9 +30,7 @@ public class VideoVO {
                 cdnDomain + "/" + video.getCoverPath(),
                 cdnDomain + "/" + video.getVideoPath(),
                 video.getDuration(),
-                video.getLikeCount(),
                 video.getShareCount(),
-                video.getFavCount(),
                 video.getPlayCount()
         );
     }

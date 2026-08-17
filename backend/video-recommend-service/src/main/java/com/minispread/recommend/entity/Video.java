@@ -27,14 +27,8 @@ public class Video {
 
     private Integer duration;
 
-    /** 点赞数 — JOIN t_video_stat 填充 */
-    private Integer likeCount;
-
     /** 分享数 — JOIN t_video_stat 填充 */
     private Integer shareCount;
-
-    /** 收藏数 — JOIN t_video_stat 填充 */
-    private Integer favCount;
 
     /** 播放数 — JOIN t_video_stat 填充 */
     private Integer playCount;
