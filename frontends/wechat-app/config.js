@@ -24,5 +24,9 @@ module.exports = {
   feedSize: 4,
 
   // 访客ID长度（BASE62 字符数，12 位 ≈ 71bit 熵）
-  visitorIdLength: 12
+  visitorIdLength: 12,
+
+  // share_id 版本号（0-f 单字符 hex；仅生成时使用，格式演进时递增；
+  // 解析按 share_id 内 version 字段分发，旧版本持续支持，未知版本报错）
+  shareIdVersion: 0
 }

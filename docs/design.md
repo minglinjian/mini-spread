@@ -1120,7 +1120,11 @@ module.exports = {
   feedSize: 4,
 
   // 访客ID长度（BASE62 字符数，12 位 ≈ 71bit 熵）
-  visitorIdLength: 12
+  visitorIdLength: 12,
+
+  // share_id 版本号（0-f 单字符 hex；仅生成时使用，格式演进时递增；
+  // 解析按 share_id 内 version 字段分发，旧版本持续支持，未知版本报错）
+  shareIdVersion: 0
 }
 ```
 
@@ -1134,6 +1138,23 @@ module.exports = {
 // ensureVisitorId(): 已有直接返回，无则生成并 setStorageSync('visitorId')
 //   （Promise 永不 reject；生成失败/API 不存在 → resolve ''，visitorId 保持为空，业务不受影响）
 // getVisitorId():    读取已存储的访客ID（同步）
+```
+
+### utils/shareId.js（分享ID）
+
+```js
+// share_id = version(1) + user_flag(1) + user_len(1) + user(变长) + video_len(1) + video(变长) + ts_len(1) + ts(变长)
+// - version: 生成值来自 config.shareIdVersion；解析按该字段分发（当前仅实现 0，未知版本报错）
+// - user_flag: 0 = user_id，1 = visitor_id（仅 0/1 已定义）
+// - user 段: flag=0 为 user_id 的 hex；flag=1 为 visitor_id 原样（BASE62，含 g-z，不能按 hex 校验）
+// - video 段: video_id 的 hex；ts 段: 10 位十进制秒级时间戳的 hex（实际 8-9 位）
+// - 长度位均为 1 位 hex（段长 1-15）
+// generateShareId({ userId, visitorId, videoId, ts }): userId 优先，否则 visitorId，两者皆空失败；
+//   ts 默认当前秒级时间戳；失败返回 '' 并 console.error（不抛异常）
+// parseShareId(shareId): 严格按位解析，任何不符合要求 → 失败返回 null 并 console.error（不抛异常）；
+//   成功返回 { version, userFlag, userId, visitorId, videoId, ts }（flag=0 时 visitorId 为 null，反之亦然）
+// 校验规则: 段长 1-15、id 为正整数且 ≤ 2^53-1（生成侧）、hex 段无前导 0、ts 还原后为 10 位十进制、
+//   必须恰好消费完整串；hex 段大小写不敏感，BASE62 段大小写敏感
 ```
 
 ### utils/api.js
