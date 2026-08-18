@@ -1,7 +1,7 @@
 -- ============================================================
 -- 微信小程序视频流 — 共享数据库建表脚本
 -- 数据库: mini_spread
--- 说明: 4 个微服务共享同一 MySQL，各管各表
+-- 说明: 5 个微服务共享同一 MySQL，各管各表
 -- ============================================================
 
 CREATE DATABASE IF NOT EXISTS mini_spread
@@ -24,30 +24,8 @@ CREATE TABLE IF NOT EXISTS t_user (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表';
 
 -- ============================================================
--- 2. 视频表 (已废弃，迁移至 t_video_info + t_video_stat，待手动删除)
---    仅保留建表语句供旧环境兼容，新代码不再读写此表
--- ============================================================
-CREATE TABLE IF NOT EXISTS t_video (
-    id          BIGINT          NOT NULL AUTO_INCREMENT  COMMENT '视频ID',
-    title       VARCHAR(128)    NOT NULL DEFAULT ''      COMMENT '标题',
-    cover_path  VARCHAR(512)    NOT NULL DEFAULT ''      COMMENT '封面图本地路径',
-    file_path   VARCHAR(512)    NOT NULL DEFAULT ''      COMMENT '视频文件本地路径',
-    duration    INT             NOT NULL DEFAULT 0       COMMENT '时长(秒)',
-    like_count  INT             NOT NULL DEFAULT 0       COMMENT '点赞数(定时聚合)',
-    share_count INT             NOT NULL DEFAULT 0       COMMENT '分享数(定时聚合)',
-    fav_count   INT             NOT NULL DEFAULT 0       COMMENT '收藏数(定时聚合)',
-    play_count  INT             NOT NULL DEFAULT 0       COMMENT '播放数(定时聚合)',
-    status      TINYINT         NOT NULL DEFAULT 1       COMMENT '状态: 1-正常 0-下架',
-    created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
-    updated_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后更新时间',
-    PRIMARY KEY (id),
-    KEY idx_status_play (status, play_count)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='视频表';
-
--- ============================================================
--- 2b. 视频信息表 (视频管理服务 :8082 管理)
---     原 t_video 拆分而来：元数据入 t_video_info，计数入 t_video_stat
---     旧 t_video 表已废弃（待手动删除），数据不迁移
+-- 2. 视频信息表 (视频管理服务 :8082 管理)
+--    视频计数独立成表 t_video_stat（job-service 定时聚合写入）
 -- ============================================================
 CREATE TABLE IF NOT EXISTS t_video_info (
     id          BIGINT          NOT NULL AUTO_INCREMENT  COMMENT '视频ID',
@@ -89,7 +67,7 @@ CREATE TABLE IF NOT EXISTS t_login_log (
 
 -- ============================================================
 -- 4. 视频行为日志表 (日志服务 :8084 管理)
---    与视频ID关联，供推荐服务定时聚合计数
+--    与视频ID关联，供 job-service 定时聚合计数
 -- ============================================================
 CREATE TABLE IF NOT EXISTS t_video_action_log (
     id          BIGINT          NOT NULL AUTO_INCREMENT  COMMENT '日志ID',

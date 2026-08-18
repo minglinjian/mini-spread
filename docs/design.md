@@ -348,8 +348,6 @@ CSV: 标题,分类,关键词,标签,https://xx.com/covers/001.jpg,https://xx.com
 | play_count | INT DEFAULT 0 | 播放数（job-service 定时聚合） |
 | updated_at | DATETIME | 最后聚合时间 |
 
-> 旧 `t_video` 表已废弃（迁移至 t_video_info + t_video_stat，待手动删除），数据不迁移。
-
 ### 推荐去重数据（Redis ZSet，时间倒排）
 
 **下发记录 — 推荐服务写入**（key 选择: 有 userId 写 user key，否则写 visitor key，只写一个）：

@@ -103,7 +103,7 @@ Node.js ≥ 20.19（Vite 8 要求）。
 | `user:history:{uid}` / `visitor:history:{vid}` | recommend | recommend | 下发去重 ZSet（上限 200，TTL 30 分钟） |
 
 - 有 userId 用 `user:` key，否则用 `visitor:` key；同一事件只写一个 key。
-- 共享表：`t_user`（user-service）、`t_video_info`（admin-service 写入 / recommend 只读）+ `t_video_stat`（job-service 写入 / recommend 只读）、`t_login_log` / `t_video_action_log`（log-service）。旧 `t_video` 已废弃（待手动删除）。
+- 共享表：`t_user`（user-service）、`t_video_info`（admin-service 写入 / recommend 只读）+ `t_video_stat`（job-service 写入 / recommend 只读）、`t_login_log` / `t_video_action_log`（log-service）。
 - job-service 默认每 5 分钟（`job.aggregate.interval-ms` 可配置）对 `t_video_action_log` **全量重算**计数 → upsert `t_video_stat` → JOIN `t_video_info` 重建 `video:popular`。
 
 ### 两条核心数据流

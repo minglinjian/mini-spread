@@ -9,7 +9,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * 端口: 8085
  *
  * 职责:
- *   1. 聚合 t_video_action_log → 更新 t_video 计数
+ *   1. 聚合 t_video_action_log → upsert t_video_stat 计数
  *   2. 重建 Redis video:popular ZSet
  */
 @SpringBootApplication
