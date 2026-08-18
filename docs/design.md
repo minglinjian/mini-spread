@@ -345,7 +345,6 @@ CSV: 标题,分类,关键词,标签,https://xx.com/covers/001.jpg,https://xx.com
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | id | BIGINT PK | 视频ID（对应 t_video_info.id，非自增） |
-| share_count | INT DEFAULT 0 | 分享数（job-service 定时聚合） |
 | play_count | INT DEFAULT 0 | 播放数（job-service 定时聚合） |
 | updated_at | DATETIME | 最后聚合时间 |
 
@@ -643,7 +642,7 @@ GET /api/video/recommend?userId=1&page=1&size=4
       "coverUrl": "https://cdn.example.com/covers/1.jpg",
       "videoUrl": "https://cdn.example.com/videos/1.mp4",
       "duration": 30,
-      "shareCount": 50, "playCount": 1000
+      "playCount": 1000
     }],
     "page": 1, "size": 4, "hasMore": true
   }
@@ -669,7 +668,7 @@ GET /api/video/recommend?userId=1&page=1&size=4
   f. 取前 2*size 个（余量: 特征缓存最迟 10 分钟陈旧，下架视频靠步骤② MySQL status=1 拦截）
 
 步骤② 补全（读 MySQL）
-  g. SELECT v.*, COALESCE(s.share_count,0) AS share_count, COALESCE(s.play_count,0) AS play_count
+  g. SELECT v.*, COALESCE(s.play_count,0) AS play_count
      FROM t_video_info v LEFT JOIN t_video_stat s ON v.id = s.id
      WHERE v.status=1 AND v.id IN (2*size 个候选)
   h. Java 侧按召回顺序重排（SQL IN 不保序），取前 size 个
@@ -724,7 +723,7 @@ GET /api/video/info?videoId=1
     "id": 1, "title": "视频标题",
     "coverUrl": "https://cdn.example.com/covers/1.jpg",
     "videoUrl": "https://cdn.example.com/videos/1.mp4",
-    "duration": 30, "shareCount": 50, "playCount": 1000
+    "duration": 30, "playCount": 1000
   }
 }
 ```
@@ -780,7 +779,7 @@ POST /api/log/share
 ```
 响应：`{ "code": 200 }`
 
-- 只写 `t_share_log`（分享归因）；分享计数仍由旧 `action=share` → `t_video_action_log` 链路聚合（小程序分享时双上报）
+- 只写 `t_share_log`（分享归因）；分享次数不再统计（t_video_stat 仅保留播放数）
 - `shareId` 为空 → 忽略不入库；`@Async` 异步写入；IP 解析同 action 端点
 
 #### 13. 上报点击分享卡片（点击卡片表）
@@ -829,10 +828,10 @@ job-service/
 ```
 @Scheduled(fixedDelay=5min)
 CountAggregateJob.aggregate()
-  1. SELECT video_id, action, COUNT(*) FROM t_video_action_log GROUP BY video_id, action
-  2. 按 video_id 汇总 share/play 次数
-  3. INSERT INTO t_video_stat (id, share_count, play_count)
-     VALUES (?,?,?) ON DUPLICATE KEY UPDATE share_count=VALUES(share_count), play_count=VALUES(play_count)（新视频无统计行，纯 UPDATE 会漏写）
+  1. SELECT video_id, COUNT(*) FROM t_video_action_log WHERE action='play' GROUP BY video_id
+  2. 按 video_id 汇总播放次数（share 已归因到 t_share_log，不再参与计数）
+  3. INSERT INTO t_video_stat (id, play_count)
+     VALUES (?,?) ON DUPLICATE KEY UPDATE play_count=VALUES(play_count)（新视频无统计行，纯 UPDATE 会漏写）
   4. SELECT v.id, COALESCE(s.play_count,0) AS play_count FROM t_video_info v
      LEFT JOIN t_video_stat s ON v.id = s.id WHERE v.status=1 ORDER BY play_count DESC LIMIT 100
   5. Redis ZADD video:popular (先 DEL 再批量 ZADD)
@@ -1333,7 +1332,7 @@ function report(userId, videoId, action) {
   api.call('POST', '/api/log/action', { userId, videoId: videoId || 0, action })
 }
 // reportShare({ userId, videoId, shareId, entrySource })
-//   → POST /api/log/share 写 t_share_log（分享计数另走 action=share 双上报）
+//   → POST /api/log/share 写 t_share_log（分享次数不再统计）
 // reportShareClick({ userId, videoId, shareId, shareUser, shareVisitor, entrySource, scene })
 //   → POST /api/log/share-click 写 t_share_click_log
 //   （videoId/shareUser/shareVisitor 为卡片（分享者）侧数据，解析失败分别为 0/0/''）
@@ -1346,7 +1345,7 @@ function report(userId, videoId, action) {
 |------|------|
 | `pages/index` | swiper 纵向视频流，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId（加载更多自然带上）；userId 与 visitorId 皆无时展示"请求异常，请稍后重试"拦截视图（"再试一次"按钮，手动重试超限后按钮置灰；app 通知进入/解锁） |
 | `components/video-card` | 播放/暂停切换（抖音式：暂停居中 ▶、点画面暂停）、封面、拖拽进度条 + 时间显示（seek）、标题两行省略 + 底部渐变遮罩 |
-| `components/action-bar` | 分享按钮（`button open-type="share"` 调起微信分享面板，触发页面 onShareAppMessage；tap 回调上报分享计数）+ 计数展示 |
+| `components/action-bar` | 分享按钮（`button open-type="share"` 调起微信分享面板，触发页面 onShareAppMessage；无计数展示） |
 
 ### 核心交互的 API 调用映射
 
@@ -1416,7 +1415,7 @@ function report(userId, videoId, action) {
 8. 分享与点击卡片进入
    分享: 用户点击分享按钮 → 微信分享面板（button open-type="share"）
      → 页面 onShareAppMessage 生成 share_id（当前用户身份 + 视频ID + 时间戳）
-     → 上报: action=share → t_video_action_log（计数聚合）+ POST /api/log/share → t_share_log
+     → 上报: POST /api/log/share → t_share_log（分享次数不再统计）
      → 卡片下发: path=/pages/index/index?share_id=...，标题拼接播放次数，封面为视频封面
 
    点击卡片进入: 好友点击分享卡片 → 小程序启动（scene=1007/1008/1044，query 含 share_id）

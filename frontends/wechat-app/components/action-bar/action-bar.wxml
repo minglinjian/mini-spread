@@ -2,14 +2,11 @@
   action-bar 组件
   视频右侧操作栏: 分享（button open-type="share" 调起微信分享面板）
 
-  props:
-    video  — 视频数据 { id, shareCount }
-    userId — 当前用户ID
+  无 props：分享计数展示已移除
 -->
 <view class="action-bar">
-  <!-- 分享（open-type="share" 触发页面 onShareAppMessage；bindtap 保留计数上报） -->
-  <button class="action-item" open-type="share" bindtap="onShare">
+  <!-- 分享（open-type="share" 触发页面 onShareAppMessage） -->
+  <button class="action-item" open-type="share">
     <view class="icon-share"></view>
-    <text class="count">{{video.shareCount || 0}}</text>
   </button>
 </view>

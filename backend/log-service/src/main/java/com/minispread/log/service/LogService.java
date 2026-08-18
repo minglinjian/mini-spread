@@ -22,7 +22,7 @@ public interface LogService {
 
     /**
      * 处理分享上报（写 t_share_log）
-     * 分享计数仍走旧 action=share 链路（t_video_action_log），本方法只写归因表
+     * 分享次数不再统计，本方法只写归因表
      *
      * @param request 分享请求（shareId 为空时忽略）
      * @param ip      客户端IP（服务端从请求头解析）

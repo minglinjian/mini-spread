@@ -27,14 +27,14 @@
 | 4.2.2.4 推荐列表请求上传卡片 video_id | **只传 share_id（备用），不传卡片 video_id**；卡片视频的排除/过滤后续在推荐服务里加，本次不做 |
 | 需求 6 预留字段 | **两张新表都加** `entry_source` + `scene`；现有 `t_video_action_log` 不动 |
 | 新表写入通道 | **新增独立端点** `POST /api/log/share`、`POST /api/log/share-click`，现有 `/api/log/action` 不动 |
-| share 端点的写入范围 | **只写 t_share_log**；分享计数仍走旧 `action=share` 上报（t_video_action_log，job-service 聚合），小程序分享时双上报 |
+| share 端点的写入范围 | **只写 t_share_log**；分享次数不再统计（2026-08-18 调整：取消 action=share 计数链路与 t_video_stat.share_count，小程序不再展示分享次数） |
 | 点击表分享者字段（补充需求） | `t_share_click_log` 增加 `share_user` / `share_visitor`（分享者身份，从 share_id 解析出），上报点击时一并携带 |
 | 卡片进入首屏时序 | **先身份 → 再卡片 → 再推荐列表**：有卡片参数时不立即加载推荐，等登录状态机就绪后依次执行卡片流程 |
 
 ## 3. 现状盘点
 
 - `utils/shareId.js` 已有：`generateShareId({userId, visitorId, videoId, ts?})` / `parseShareId(shareId)`，严格格式校验、失败返回空、不抛异常。
-- 推荐接口已返回 `playCount`/`shareCount`（VideoVO，JOIN t_video_stat），需求 1.1 的"返回播放次数"已满足，仅缺 share_id 参数。
+- 推荐接口已返回 `playCount`（VideoVO，JOIN t_video_stat），需求 1.1 的"返回播放次数"已满足，仅缺 share_id 参数。
 - `POST /api/log/action` 按 action 路由 t_login_log / t_video_action_log，Request 无 share_id/scene 字段。
 - 小程序分享按钮现状为 `view bindtap`（只弹菜单设置+上报计数），**未真正调起分享面板**；微信无主动调起 API，需改为 `button open-type="share"` 由微信调起并触发页面 `onShareAppMessage`（页面当前没有该回调）。
 - 登录状态机（app.js）已有：LOGGED_IN / VISITOR 终态、BLOCKED / BLOCKED_PERMANENT 拦截态，页面经 onLoginReady / onLoginBlocked 回调同步。
@@ -91,13 +91,13 @@ POST /api/log/share-click  → 只写 t_share_click_log
 - 独立 DTO：`ShareLogRequest { userId, videoId, shareId, visitorId, entrySource?, scene? }`；`ShareClickLogRequest { userId, videoId, shareId, shareUser, shareVisitor, visitorId, entrySource?, scene? }`（visitorId 由小程序 api.js 自动附带，与 ActionRequest 一致）
 - 与现有 action 端点同风格：`resolveClientIp` 解析 IP（X-Forwarded-For 首址 → X-Real-IP → remoteAddr）、`@Async` 异步写入、响应 `{code:200, data:null}`
 - `shareId` 为空 → log.warn 忽略不入库；`videoId` 点击表允许 0（解析失败场景）；`scene` 可为 null（分享端点现在不传）
-- 现有 `/api/log/action` 及 share 计数链路（t_video_action_log → job-service → t_video_stat）完全不动
+- 现有 `/api/log/action` 端点完全不动；share 计数链路（t_video_action_log → job-service → t_video_stat.share_count）已停用（分享次数不再统计）
 
 ### 4.3 video-recommend-service 变更
 
-1. `GET /api/video/recommend` 增加可选参数 `shareId`（备用）：仅 log.info 记录 + 响应回显（同 `page` 参数语义），不参与召回/过滤/切片；列表已含 playCount/shareCount，无需改 VideoVO
+1. `GET /api/video/recommend` 增加可选参数 `shareId`（备用）：仅 log.info 记录 + 响应回显（同 `page` 参数语义），不参与召回/过滤/切片；列表已含 playCount，无需改 VideoVO
 2. 新增 `GET /api/video/info?videoId=1`：
-   - 返回 `VideoVO`（与推荐列表数据一致：id/title/coverUrl/videoUrl/duration/shareCount/playCount）
+   - 返回 `VideoVO`（与推荐列表数据一致：id/title/coverUrl/videoUrl/duration/playCount）
    - videoId 缺失/非正整数 → `code:400`「参数错误」；查无或 status≠1 → `code:404`「视频不存在或已下架」
    - 复用 `VideoMapper.selectByIdsIn(单元素列表)`，零新 SQL；业务错误统一 HTTP 200 + 非 200 code（沿用 envelope 约定）
 
@@ -129,7 +129,7 @@ reportShareClick({ userId, videoId, shareId, shareUser,
 
 #### 4.4.3 分享流程（需求 3）
 
-- **action-bar 改造**：分享按钮 `view bindtap` → `button open-type="share"`（wxss 样式重置保持现外观）；点击由微信调起分享面板并触发页面 `onShareAppMessage`；现有 tap 上的 share 计数上报保留（计数保底链路）
+- **action-bar 改造**：分享按钮 `view bindtap` → `button open-type="share"`（wxss 样式重置保持现外观）；点击由微信调起分享面板并触发页面 `onShareAppMessage`；分享次数不再统计、不再展示（组件无 props）
 - **index.js 新增 onShareAppMessage()**：
   1. 取当前视频 `videos[currentIndex]` 与身份（`app.globalData.userId`、`visitor.getVisitorId()`）
   2. `generateShareId({...})` 生成 share_id；失败（返回 ''）→ 降级：path 不带 share_id、console.error 留痕，仍可正常分享
@@ -198,7 +198,7 @@ reportShareClick({ userId, videoId, shareId, shareUser,
    - `GET /api/video/recommend?shareId=xxx` → 正常返回且响应回显 shareId
 2. 小程序（微信开发者工具人工确认）：
    - 分享面板真实调起；卡片标题含播放次数、封面正确；path 含 share_id
-   - 分享后 t_share_log 落一行（share_id 正确、IP 非空）；t_video_action_log 的 share 计数不中断
+   - 分享后 t_share_log 落一行（share_id 正确、IP 非空）；t_video_action_log 不再产生 share 行为行
    - 卡片点击进入：拦截 UI 正常 → 身份就绪后首条为卡片视频、列表其后、点击表落一行（share_user/share_visitor 按 flag 正确）
    - 伪造/损坏 share_id 卡片进入：走常规推荐，点击表 video_id=0
    - 卡片视频被再次分享：生成新 share_id（当前点击者身份 + 卡片视频）

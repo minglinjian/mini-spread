@@ -15,7 +15,7 @@ import java.util.Map;
  * 计数聚合定时任务
  *
  * 每 5 分钟执行一次:
- * 1. 从 t_video_action_log 聚合 play/share 计数
+ * 1. 从 t_video_action_log 聚合 play 计数（分享已改为只写 t_share_log，不再参与计数）
  * 2. upsert 写入 t_video_stat 对应计数字段
  * 3. JOIN t_video_info/t_video_stat 按 play_count 重建 Redis 热门 ZSet
  *
@@ -39,10 +39,11 @@ public class CountAggregateJob {
         log.info("===== 定时聚合开始 =====");
 
         try {
-            // 1. 从日志表聚合各 action 计数
-            String sql = "SELECT video_id, action, COUNT(*) AS cnt " +
+            // 1. 从日志表聚合 play 计数（share 已归因到 t_share_log，不再参与计数）
+            String sql = "SELECT video_id, COUNT(*) AS cnt " +
                     "FROM t_video_action_log " +
-                    "GROUP BY video_id, action";
+                    "WHERE action = 'play' " +
+                    "GROUP BY video_id";
             List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql);
 
             if (rows.isEmpty()) {
@@ -50,33 +51,27 @@ public class CountAggregateJob {
                 return;
             }
 
-            // 2. 按 video_id 汇总各 action 次数
-            Map<Long, Map<String, Integer>> videoStats = new HashMap<>();
+            // 2. 按 video_id 汇总播放次数
+            Map<Long, Integer> videoStats = new HashMap<>();
             for (Map<String, Object> row : rows) {
                 Long videoId = ((Number) row.get("video_id")).longValue();
-                String action = (String) row.get("action");
                 int cnt = ((Number) row.get("cnt")).intValue();
 
-                videoStats.computeIfAbsent(videoId, k -> new HashMap<>())
-                        .merge(action, cnt, Integer::sum);
+                videoStats.merge(videoId, cnt, (a, b) -> a + b);
             }
 
             // 3. upsert 写入 t_video_stat（EXISTS 门控跳过不存在于 t_video_info 的视频，避免孤儿行；新视频可能无统计行，纯 UPDATE 会漏写）
-            for (Map.Entry<Long, Map<String, Integer>> entry : videoStats.entrySet()) {
+            for (Map.Entry<Long, Integer> entry : videoStats.entrySet()) {
                 Long videoId = entry.getKey();
-                Map<String, Integer> stats = entry.getValue();
-
-                int shares = stats.getOrDefault("share", 0);
-                int plays = stats.getOrDefault("play", 0);
+                int plays = entry.getValue();
 
                 jdbcTemplate.update(
-                        "INSERT INTO t_video_stat (id, share_count, play_count) " +
-                                "SELECT ?, ?, ? " +
+                        "INSERT INTO t_video_stat (id, play_count) " +
+                                "SELECT ?, ? " +
                                 "WHERE EXISTS (SELECT 1 FROM t_video_info i WHERE i.id = ?) " +
                                 "ON DUPLICATE KEY UPDATE " +
-                                "share_count = VALUES(share_count), " +
                                 "play_count = VALUES(play_count)",
-                        videoId, shares, plays, videoId);
+                        videoId, plays, videoId);
             }
 
             // 4. 重建 Redis 热门 ZSet（按 play_count 排序，只取已发布视频）

@@ -68,7 +68,6 @@ CREATE TABLE IF NOT EXISTS t_video_info (
 
 CREATE TABLE IF NOT EXISTS t_video_stat (
     id          BIGINT          NOT NULL                 COMMENT '视频ID，对应 t_video_info.id',
-    share_count INT             NOT NULL DEFAULT 0       COMMENT '分享数(定时聚合)',
     play_count  INT             NOT NULL DEFAULT 0       COMMENT '播放数(定时聚合)',
     updated_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后聚合时间',
     PRIMARY KEY (id)

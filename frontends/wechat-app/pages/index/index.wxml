@@ -41,10 +41,7 @@
       />
 
       <!-- 右侧操作栏: 分享 -->
-      <action-bar
-        video="{{item}}"
-        userId="{{userId}}"
-      />
+      <action-bar />
 
       <!-- 没有更多视频提示（仅最后一条且无更多时显示） -->
       <view wx:if="{{index === videos.length - 1 && !hasMore}}" class="no-more-tip">

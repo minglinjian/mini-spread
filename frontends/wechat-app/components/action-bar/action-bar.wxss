@@ -39,12 +39,3 @@
   background-size: 100% 100%;
   background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Cpath%20d='M12%2031%20C14%2019%2022%2013%2034%2012%20M26.27%209.93%20L34%2012%20L31.93%204.27'%20fill='none'%20stroke='%23ffffff'%20stroke-width='3'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
 }
-
-/* 计数文字 */
-.count {
-  margin-top: 8rpx;
-  color: #ffffff;
-  font-size: 20rpx;
-  line-height: 1;
-  text-shadow: 0 1rpx 2rpx rgba(0, 0, 0, 0.5);
-}

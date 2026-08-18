@@ -300,7 +300,7 @@ Page({
 
   /**
    * 微信分享回调（button open-type="share" 调起分享面板时触发）
-   * 生成 share_id 随 path 下发；标题拼接播放次数；上报 t_share_log（计数另走 action=share）
+   * 生成 share_id 随 path 下发；标题拼接播放次数；上报 t_share_log（分享次数不再统计）
    */
   onShareAppMessage() {
     const video = this.data.videos[this.data.currentIndex]

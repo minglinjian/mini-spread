@@ -28,7 +28,7 @@ public class LogController {
     /**
      * 上报分享（写 t_share_log）
      * POST /api/log/share
-     * 分享计数仍走 POST /api/log/action 的 action=share（双上报保底）
+     * 分享次数不再统计，仅归因落库
      */
     @PostMapping("/share")
     public ResponseEntity<Map<String, Object>> reportShare(@RequestBody ShareLogRequest request,

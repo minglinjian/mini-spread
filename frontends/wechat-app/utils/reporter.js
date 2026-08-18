@@ -7,9 +7,8 @@
  *   exposure — 视频曝光（swiper 切换到该视频）
  *   play     — 视频开始播放
  *   click    — 点击视频
- *   share    — 分享（写 t_video_action_log，job-service 聚合分享计数）
  *
- * 分享归因独立端点:
+ * 分享归因独立端点（分享次数不再统计）:
  *   reportShare      — 写 t_share_log（分享表）
  *   reportShareClick — 写 t_share_click_log（点击卡片表）
  */
@@ -33,7 +32,7 @@ function report(userId, videoId, action) {
 }
 
 /**
- * 上报分享（写 t_share_log；分享计数仍走 action=share 双上报）
+ * 上报分享（只写 t_share_log；分享次数不再统计）
  * @param {object} params { userId, videoId, shareId, entrySource }
  */
 function reportShare({ userId, videoId, shareId, entrySource }) {

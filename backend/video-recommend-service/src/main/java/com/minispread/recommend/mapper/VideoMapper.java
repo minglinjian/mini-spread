@@ -23,7 +23,6 @@ public interface VideoMapper extends BaseMapper<Video> {
      */
     @Select("<script>" +
             "SELECT v.*, " +
-            "  COALESCE(s.share_count, 0) AS share_count, " +
             "  COALESCE(s.play_count, 0)  AS play_count " +
             "FROM t_video_info v " +
             "LEFT JOIN t_video_stat s ON v.id = s.id " +
