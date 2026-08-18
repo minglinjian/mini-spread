@@ -140,6 +140,7 @@ reportShareClick({ userId, videoId, shareId, shareUser,
 #### 4.4.4 卡片进入流程（需求 4，时序：先身份 → 再卡片 → 再推荐列表）
 
 - **onLoad**：`entry.js` 读取入口参数；query 含 `share_id` → 卡片进入模式：记录 `_shareEntry = { shareId, scene }`，**不立即** loadVideos（保持现有 loading 态）；无 share_id → 主动打开，现有流程不变（立即 loadVideos）
+- **热启动接管（onShow）**：小程序已在运行中被卡片拉起时 onLoad 不重跑——onShow 识别入口（getEnterOptionsSync 的 query 含 share_id），同一入口（share_id 相同）由 onLoad 已接管则跳过；新的 share_id 视为新卡片进入：作废旧 feed 在途请求（_requestSeq 自增）、重置列表（videos 清空、currentIndex 归 0）、重建 _shareEntry 后按上述流程执行（身份未就绪时由 onLoginReady 触发）。冷启动 onShow 紧随 onLoad、入口相同，被同入口守卫跳过，不重复执行
 - **onLoginReady() 扩展**：身份就绪（LOGGED_IN / VISITOR 两终态）且存在未处理的 `_shareEntry` → `runCardEntryFlow()`；执行后清空 `_shareEntry`（防重复执行）
 - **时序防御**：onLoad 先同步 app.globalData 状态（同现有 loginBlocked 同步）；若身份已就绪（globalData.userId 或 Storage visitorId 已有）→ 立即执行卡片流程；否则等 onLoginReady 通知（通知可能先于页面就绪的极端时序已由同步检查覆盖）
 - **runCardEntryFlow() 顺序**：
@@ -162,6 +163,7 @@ reportShareClick({ userId, videoId, shareId, shareUser,
 | share_id 生成失败 | 分享照常（path 无 share_id），console.error 留痕 |
 | 拦截态 / 永久拦截 | 卡片流程等待/不执行，展示现有拦截 UI |
 | 卡片进入后翻页 | 正常分页逻辑；卡片视频由现有按 id 去重保证不重复出现 |
+| 热启动新卡片进入 | 重置 feed 重新走卡片流程（在途请求作废） |
 
 ### 4.5 核心数据流（卡片点击进入）
 

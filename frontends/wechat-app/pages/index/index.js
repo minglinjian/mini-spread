@@ -14,6 +14,9 @@
 const api = require('../../utils/api')
 const reporter = require('../../utils/reporter')
 const config = require('../../config')
+const entryInfo = require('../../utils/entry')
+const shareIdUtil = require('../../utils/shareId')
+const visitor = require('../../utils/visitor')
 
 Page({
   data: {
@@ -55,8 +58,48 @@ Page({
       blockedPermanently: app.globalData.blockedPermanently
     })
 
-    // 无 userId 也加载（visitorId 模式），userId 获取交给 app.js 状态机
-    this.loadVideos()
+    // 入口识别: 分享卡片进入（query 含 share_id）→ 暂不加载推荐，等身份就绪后执行卡片流程；
+    // 主动打开 → 现有流程不变（无 userId 也加载，userId 获取交给 app.js 状态机）
+    const entry = entryInfo.getEntryInfo()
+    if (entryInfo.classifyEntry(entry) === 'share_card') {
+      this._shareEntry = {
+        shareId: entry.query.share_id,
+        scene: entry.scene,
+        processed: false
+      }
+
+      // 时序防御: 身份已就绪（通知可能先于页面就绪）→ 立即执行卡片流程；
+      // 未就绪 → 保持 loading 态，等 onLoginReady 触发
+      if (app.globalData.userId || wx.getStorageSync('visitorId')) {
+        this.runCardEntryFlow()
+      }
+    } else {
+      this.loadVideos()
+    }
+  },
+
+  /**
+   * 热启动接管: 小程序已在运行中被分享卡片拉起时 onLoad 不重跑，在此识别并执行卡片流程
+   * 冷启动时 onShow 紧随 onLoad 且入口 share_id 相同，由下方同入口守卫跳过，不会重复执行
+   */
+  onShow() {
+    const entry = entryInfo.getEntryInfo()
+    if (entryInfo.classifyEntry(entry) !== 'share_card') return
+
+    const shareId = entry.query.share_id
+    // 同一入口已由 onLoad 接管（冷启动 onShow 紧随 onLoad 即此情形）→ 不重复处理
+    if (this._shareEntry && this._shareEntry.shareId === shareId) return
+
+    // 新的卡片进入（热启动）: 作废旧 feed 的在途请求 → 重置列表 → 重新执行卡片流程
+    this._requestSeq++
+    this.setData({ videos: [], currentIndex: 0 })
+    this._shareEntry = { shareId: shareId, scene: entry.scene, processed: false }
+
+    // 身份就绪则立即执行；未就绪由 onLoginReady 现有分支触发（热启动时身份几乎必然已就绪）
+    const app = getApp()
+    if (app.globalData.userId || wx.getStorageSync('visitorId')) {
+      this.runCardEntryFlow()
+    }
   },
 
   /**
@@ -78,6 +121,13 @@ Page({
    */
   onLoginReady() {
     this.setData({ loginBlocked: false, blockedPermanently: false })
+
+    // 卡片进入: 身份就绪后执行卡片流程（拦截解锁重试与 visitorId 兜底均在此汇合）
+    if (this._shareEntry && !this._shareEntry.processed) {
+      this.runCardEntryFlow()
+      return
+    }
+
     if (!this.data.videos.length) {
       this.loadVideos()
     }
@@ -93,6 +143,7 @@ Page({
   /**
    * 拼推荐接口 URL: 实时读最新 userId（迟到登录后加载更多自然带上）
    * 无 userId 不传该参数，仅靠 visitorId 去重
+   * 卡片进入会话: 每次请求携带 share_id（备用参数，服务端仅记录回显）
    */
   buildRecommendUrl(page) {
     const app = getApp()
@@ -102,6 +153,9 @@ Page({
     let url = '/api/video/recommend?page=' + page + '&size=' + this.data.size
     if (userId) {
       url += '&userId=' + userId
+    }
+    if (this._shareEntry && this._shareEntry.shareId) {
+      url += '&shareId=' + this._shareEntry.shareId
     }
     return url
   },
@@ -126,12 +180,15 @@ Page({
 
       const newVideos = data.list || []
       const isFirstPage = page === 1
+      // 卡片进入的首次加载: 列表已有卡片视频，走追加去重分支（整体替换会冲掉卡片视频）
+      const isCardFirstLoad = isFirstPage &&
+        this._shareEntry && this.data.videos.length > 0
 
       let videos
-      if (isFirstPage) {
+      if (isFirstPage && !isCardFirstLoad) {
         videos = newVideos
       } else {
-        // 追加前按 videoId 去重（防服务端并发竞态导致的边界重复）
+        // 追加前按 videoId 去重（防服务端并发竞态导致的边界重复；卡片视频保留首位）
         const existingIds = new Set(this.data.videos.map(v => v.id))
         videos = this.data.videos.concat(newVideos.filter(v => !existingIds.has(v.id)))
       }
@@ -144,7 +201,8 @@ Page({
       })
 
       // swiper 首次渲染不会触发 bindchange，首条视频曝光需手动补报
-      if (isFirstPage) {
+      // （卡片进入的首次加载跳过: 卡片视频曝光已由 runCardEntryFlow 补报）
+      if (isFirstPage && !isCardFirstLoad) {
         this.reportFirstVideoExposure(newVideos)
       }
     }).catch(err => {
@@ -238,5 +296,117 @@ Page({
   onVideoClick(e) {
     const { videoId } = e.detail
     reporter.report(this.data.userId, videoId, 'click')
+  },
+
+  /**
+   * 微信分享回调（button open-type="share" 调起分享面板时触发）
+   * 生成 share_id 随 path 下发；标题拼接播放次数；上报 t_share_log（计数另走 action=share）
+   */
+  onShareAppMessage() {
+    const video = this.data.videos[this.data.currentIndex]
+    if (!video) {
+      // 极端时序（列表未就绪）: 返回默认卡片，不生成 share_id
+      return { title: '视频流', path: '/pages/index/index' }
+    }
+
+    // 生成 share_id（身份: userId 优先，否则 visitorId）
+    const app = getApp()
+    const shareId = shareIdUtil.generateShareId({
+      userId: app.globalData.userId || null,
+      visitorId: visitor.getVisitorId(),
+      videoId: video.id
+    })
+
+    // 上报分享表（生成失败不报: shareId 为空后端会忽略）
+    if (shareId) {
+      reporter.reportShare({
+        userId: this.data.userId,
+        videoId: video.id,
+        shareId: shareId,
+        entrySource: ''
+      })
+    }
+
+    const path = shareId
+      ? '/pages/index/index?share_id=' + shareId
+      : '/pages/index/index'
+
+    // 标题拼接播放次数（playCount > 0 才拼接，原样数字）
+    const playCount = video.playCount || 0
+    const title = playCount > 0
+      ? video.title + '｜已播放 ' + playCount + ' 次'
+      : video.title
+
+    return {
+      title: title,
+      path: path,
+      imageUrl: video.coverUrl
+    }
+  },
+
+  /**
+   * 卡片进入流程（先身份 → 再卡片 → 再推荐列表）:
+   * ① parseShareId 严格校验（防坏数据，不防伪造）——解析出的是分享者数据，
+   *    与当前用户身份严格区分，仅用于上报
+   * ② 上报点击卡片（注意: 是卡片的 video_id，解析失败为 0；share_id 原样保留）
+   * ③ 按卡片 video_id 拉取视频信息 → 成功置列表首位并补报曝光，失败忽略卡片视频
+   * ④ 加载推荐列表 → 追加到卡片视频后（首次加载走追加分支）
+   */
+  runCardEntryFlow() {
+    const shareEntry = this._shareEntry
+    if (!shareEntry || shareEntry.processed) return
+    shareEntry.processed = true
+
+    // 实时同步最新 userId（onLoginReady 刚拿到身份，data.userId 可能还是初值）
+    const app = getApp()
+    this.setData({ userId: app.globalData.userId || wx.getStorageSync('userId') })
+
+    const shareId = shareEntry.shareId
+
+    // ① 严格格式校验；解析出的是分享者数据，与当前用户身份严格区分，仅用于上报
+    const parsed = shareIdUtil.parseShareId(shareId)
+
+    let cardVideoId = 0
+    let shareUser = 0
+    let shareVisitor = ''
+    if (parsed) {
+      cardVideoId = parsed.videoId
+      if (parsed.userFlag === 0) {
+        shareUser = parsed.userId
+      } else {
+        shareVisitor = parsed.visitorId
+      }
+    }
+
+    // ② 上报点击卡片（用卡片的 video_id；解析失败 video_id=0、分享者字段空）
+    reporter.reportShareClick({
+      userId: this.data.userId,
+      videoId: cardVideoId,
+      shareId: shareId,
+      shareUser: shareUser,
+      shareVisitor: shareVisitor,
+      entrySource: 'share_card',
+      scene: shareEntry.scene
+    })
+
+    // ③ 卡片视频信息 → 置列表首位（解析失败/接口失败跳过）
+    const cardVideoReady = cardVideoId > 0
+      ? api.call('GET', '/api/video/info?videoId=' + cardVideoId)
+          .then(video => {
+            this.setData({ videos: [video] })
+            // 卡片视频为首条 → 补报曝光（swiper 首次渲染不触发 bindchange）
+            reporter.report(this.data.userId, video.id, 'exposure')
+            return true
+          })
+          .catch(err => {
+            console.warn('卡片视频获取失败，忽略卡片视频:', err)
+            return false
+          })
+      : Promise.resolve(false)
+
+    // ④ 推荐列表追加到卡片视频后（卡片视频无论成败均加载常规推荐）
+    cardVideoReady.then(() => {
+      this.loadVideos()
+    })
   }
 })

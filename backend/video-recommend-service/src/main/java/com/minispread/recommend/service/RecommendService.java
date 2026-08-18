@@ -1,5 +1,7 @@
 package com.minispread.recommend.service;
 
+import com.minispread.recommend.dto.VideoVO;
+
 import java.util.Map;
 
 /**
@@ -18,7 +20,16 @@ public interface RecommendService {
      * @param page      页码
      * @param size      每页数量
      * @param visitorId 访客ID（可为空，参与去重数据合并）
-     * @return { list: VideoVO[], page, size, hasMore }
+     * @param shareId   分享ID（备用，可为空）: 仅记录与回显
+     * @return { list: VideoVO[], page, size, hasMore, shareId? }
      */
-    Map<String, Object> getRecommend(Long userId, int page, int size, String visitorId);
+    Map<String, Object> getRecommend(Long userId, int page, int size, String visitorId, String shareId);
+
+    /**
+     * 按 video_id 获取单个上架视频信息（与推荐列表数据一致）
+     *
+     * @param videoId 视频ID（正整数）
+     * @return 视频 VO；不存在或已下架返回 null
+     */
+    VideoVO getVideoInfo(Long videoId);
 }

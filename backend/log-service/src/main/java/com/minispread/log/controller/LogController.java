@@ -1,6 +1,8 @@
 package com.minispread.log.controller;
 
 import com.minispread.log.dto.ActionRequest;
+import com.minispread.log.dto.ShareClickLogRequest;
+import com.minispread.log.dto.ShareLogRequest;
 import com.minispread.log.service.LogService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +24,45 @@ import java.util.Map;
 public class LogController {
 
     private final LogService logService;
+
+    /**
+     * 上报分享（写 t_share_log）
+     * POST /api/log/share
+     * 分享计数仍走 POST /api/log/action 的 action=share（双上报保底）
+     */
+    @PostMapping("/share")
+    public ResponseEntity<Map<String, Object>> reportShare(@RequestBody ShareLogRequest request,
+                                                           HttpServletRequest httpRequest) {
+        // 解析客户端真实 IP（nginx 已配置 X-Forwarded-For / X-Real-IP 透传）
+        String ip = resolveClientIp(httpRequest);
+
+        // 异步写入，立即返回
+        logService.processShare(request, ip);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("code", 200);
+        result.put("data", null);
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * 上报点击分享卡片（写 t_share_click_log）
+     * POST /api/log/share-click
+     */
+    @PostMapping("/share-click")
+    public ResponseEntity<Map<String, Object>> reportShareClick(@RequestBody ShareClickLogRequest request,
+                                                                HttpServletRequest httpRequest) {
+        // 解析客户端真实 IP（nginx 已配置 X-Forwarded-For / X-Real-IP 透传）
+        String ip = resolveClientIp(httpRequest);
+
+        // 异步写入，立即返回
+        logService.processShareClick(request, ip);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("code", 200);
+        result.put("data", null);
+        return ResponseEntity.ok(result);
+    }
 
     /**
      * 上报行为日志

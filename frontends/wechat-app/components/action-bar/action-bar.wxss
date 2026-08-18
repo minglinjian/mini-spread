@@ -13,11 +13,22 @@
   z-index: 30;
 }
 
-/* 单个操作项 */
+/* 单个操作项（button 重置: 去掉默认边框/背景/内边距/after 边框，外观与原来 view 一致） */
 .action-item {
   display: flex;
   flex-direction: column;
   align-items: center;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+  line-height: inherit;
+  font-size: inherit;
+}
+
+/* button 默认的 ::after 边框清除 */
+.action-item::after {
+  border: none;
 }
 
 /* 分享: 白色描边弧形箭头（无激活态，SVG data-URI 内联） */

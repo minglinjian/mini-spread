@@ -414,6 +414,40 @@ CSV: 标题,分类,关键词,标签,https://xx.com/covers/001.jpg,https://xx.com
 
 索引：`idx_video_action_time (video_id, action, created_at)` — 供 job-service 定时聚合使用
 
+### 用户分享表 `t_share_log` — 日志服务管理
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| id | BIGINT PK | 自增主键 |
+| user_id | BIGINT | 分享者用户ID（visitorId 模式为 0） |
+| visitor_id | VARCHAR(64) | 分享者访客ID |
+| video_id | BIGINT | 被分享的视频ID |
+| share_id | VARCHAR(64) | 分享ID（share_id 协议串） |
+| entry_source | VARCHAR(32) | 业务入口归类（预留）: share_card/manual_open/ad_traffic |
+| scene | INT | 微信原始场景值（预留，如 1007 单聊/1008 群聊/1044 朋友圈） |
+| ip | VARCHAR(64) | 客户端IP（服务端解析） |
+| created_at | DATETIME | 上报时间 |
+
+索引：`idx_share_video_time (video_id, created_at)`、`idx_share_share_id (share_id)`
+
+### 用户点击卡片表 `t_share_click_log` — 日志服务管理
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| id | BIGINT PK | 自增主键 |
+| user_id | BIGINT | 点击者用户ID（visitorId 模式为 0） |
+| visitor_id | VARCHAR(64) | 点击者访客ID |
+| share_user | BIGINT | 分享者用户ID（share_id 解析出；flag=0 有值，flag=1 或解析失败为 0） |
+| share_visitor | VARCHAR(64) | 分享者访客ID（share_id 解析出；flag=1 有值，flag=0 或解析失败为空串） |
+| video_id | BIGINT | 卡片视频ID（解析失败为 0） |
+| share_id | VARCHAR(64) | 卡片携带的 share_id 原始串（解析失败也原样保留） |
+| entry_source | VARCHAR(32) | 业务入口归类（预留）: share_card/manual_open/ad_traffic |
+| scene | INT | 微信原始场景值（1007 单聊/1008 群聊/1044 朋友圈等） |
+| ip | VARCHAR(64) | 客户端IP（服务端解析） |
+| created_at | DATETIME | 上报时间 |
+
+索引：`idx_click_share_id (share_id)`、`idx_click_video_time (video_id, created_at)`
+
 ---
 
 ## API 接口设计
@@ -597,6 +631,7 @@ GET /api/video/recommend?userId=1&page=1&size=4
 - `userId` — 用户ID（未登录不传，改用 visitorId 去重）
 - `page` — 本次会话第几次请求（小程序端每次加载 +1）；当前不参与切片，预留用于后续内容打散/多样性策略
 - `size` — 每次下发条数（feed 语义）
+- `shareId` — 分享ID（可选，备用）: 仅记录与回显（非空时 data 回显），不参与召回/过滤/切片，为后续内容打散/多样性策略预留
 
 响应：
 ```json
@@ -614,6 +649,7 @@ GET /api/video/recommend?userId=1&page=1&size=4
   }
 }
 ```
+（带 shareId 请求时 data 额外回显 "shareId": "..."）
 
 **三步流水线：**
 
@@ -672,6 +708,30 @@ mini-spread:
 
 > 已删除 `GET /api/video/popular` 接口。候选池由 `video:popular` ZSet 决定（job-service 写 top 100）。
 
+#### 10. 按 video_id 获取单个视频信息（卡片进入用）
+```
+GET /api/video/info?videoId=1
+```
+
+参数：
+- `videoId` — 视频ID（必填，正整数；缺失或非正整数 → code 400「参数错误」）
+
+成功响应（与推荐列表数据一致）：
+```json
+{
+  "code": 200,
+  "data": {
+    "id": 1, "title": "视频标题",
+    "coverUrl": "https://cdn.example.com/covers/1.jpg",
+    "videoUrl": "https://cdn.example.com/videos/1.mp4",
+    "duration": 30, "shareCount": 50, "playCount": 1000
+  }
+}
+```
+
+- 仅返回 status=1 的上架视频；不存在或已下架 → code 404「视频不存在或已下架」（业务错误 HTTP 200 + 非 200 code）
+- 复用步骤②补全查询（`selectByIdsIn` 单元素列表），供分享卡片进入时获取卡片视频
+
 ---
 
 ### 四、日志服务 (:8084)
@@ -702,6 +762,49 @@ POST /api/log/action
 - `visitorId`、`ip` 随日志写入两张表
 - **`exposure` 额外实时写入 Redis ZSet**（`user:exposure:{userId}` 或 `visitor:exposure:{visitorId}`，score=秒级时间戳），供推荐侧去重；先落库后写 Redis，Redis 失败不影响日志
 - `@Async` 异步写入。**仅写日志，不做任何计数或统计。**
+
+#### 12. 上报分享（分享表）
+```
+POST /api/log/share
+```
+请求：
+```json
+{
+  "userId": 1,
+  "videoId": 1,
+  "shareId": "0022a17",
+  "visitorId": "访客ID（api.js 自动附带）",
+  "entrySource": "业务入口归类（预留，现在传空串）",
+  "scene": "微信原始场景值（预留，现在不传）"
+}
+```
+响应：`{ "code": 200 }`
+
+- 只写 `t_share_log`（分享归因）；分享计数仍由旧 `action=share` → `t_video_action_log` 链路聚合（小程序分享时双上报）
+- `shareId` 为空 → 忽略不入库；`@Async` 异步写入；IP 解析同 action 端点
+
+#### 13. 上报点击分享卡片（点击卡片表）
+```
+POST /api/log/share-click
+```
+请求：
+```json
+{
+  "userId": 3,
+  "videoId": 2,
+  "shareId": "0022a17",
+  "shareUser": 1,
+  "shareVisitor": "",
+  "visitorId": "访客ID（api.js 自动附带）",
+  "entrySource": "share_card",
+  "scene": 1007
+}
+```
+响应：`{ "code": 200 }`
+
+- 只写 `t_share_click_log`（卡片进入归因，不写 t_video_action_log；卡片视频实际播放走正常 exposure/play 上报）
+- `videoId`/`shareUser`/`shareVisitor` 为卡片（分享者）侧数据：share_id 解析成功按 flag 填充，解析失败分别为 0/0/空串；`shareId` 原样保留
+- `shareId` 为空 → 忽略不入库；`@Async` 异步写入；IP 解析同 action 端点
 
 ---
 
@@ -1157,6 +1260,18 @@ module.exports = {
 //   必须恰好消费完整串；hex 段大小写不敏感，BASE62 段大小写敏感
 ```
 
+### utils/entry.js（入口场景）
+
+```js
+// 识别小程序入口来源: 分享卡片进入 / 主动打开（预留外部广告引流扩展）
+// getEntryInfo(): 冷启动 wx.getLaunchOptionsSync() 为主，热启动被卡片拉起时
+//   wx.getEnterOptionsSync() 兜底（enterOptions 的 query 含 share_id 时优先采用）
+//   → { scene, query }
+// classifyEntry(entry): 纯函数归类 —— query.share_id 存在 → 'share_card'；否则 'manual_open'
+//   （预留: ad_traffic 外部广告/引流，后续按 scene/query 特征扩展）
+// 主动打开（manual_open）暂不上报，字段已在新表预留
+```
+
 ### utils/api.js
 
 ```js
@@ -1213,11 +1328,16 @@ userId 状态机（4 态）:
 
 ```js
 function report(userId, videoId, action) {
-  // login 与视频无关，videoId 传 null
-  // userId 可为空（visitorId 模式），所有行为均上报
+  // login 与视频无关，videoId 传 null；userId 可为空（visitorId 模式），所有行为均上报
   // visitorId 由 api.js 自动携带，无需手动传
   api.call('POST', '/api/log/action', { userId, videoId: videoId || 0, action })
 }
+// reportShare({ userId, videoId, shareId, entrySource })
+//   → POST /api/log/share 写 t_share_log（分享计数另走 action=share 双上报）
+// reportShareClick({ userId, videoId, shareId, shareUser, shareVisitor, entrySource, scene })
+//   → POST /api/log/share-click 写 t_share_click_log
+//   （videoId/shareUser/shareVisitor 为卡片（分享者）侧数据，解析失败分别为 0/0/''）
+// 均静默失败（catch 忽略），上报不阻塞 UI
 ```
 
 ### 页面 & 组件
@@ -1226,7 +1346,7 @@ function report(userId, videoId, action) {
 |------|------|
 | `pages/index` | swiper 纵向视频流，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId（加载更多自然带上）；userId 与 visitorId 皆无时展示"请求异常，请稍后重试"拦截视图（"再试一次"按钮，手动重试超限后按钮置灰；app 通知进入/解锁） |
 | `components/video-card` | 播放/暂停切换（抖音式：暂停居中 ▶、点画面暂停）、封面、拖拽进度条 + 时间显示（seek）、标题两行省略 + 底部渐变遮罩 |
-| `components/action-bar` | 分享按钮（抖音式 URL 编码 SVG data-URI 弧形箭头图标 + 计数）+ 上报 |
+| `components/action-bar` | 分享按钮（`button open-type="share"` 调起微信分享面板，触发页面 onShareAppMessage；tap 回调上报分享计数）+ 计数展示 |
 
 ### 核心交互的 API 调用映射
 
@@ -1236,6 +1356,8 @@ function report(userId, videoId, action) {
 | 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...&page=...&size=...')`（无 userId 不传该参数；api.js 自动附 visitorId，参与曝光/下发去重合并过滤） |
 | 滑动曝光 | `reporter.report(userId, videoId, 'exposure')`（log-service 实时写 Redis 曝光 ZSet；visitorId 模式 userId 为空仍上报） |
 | 分享/播放 | `reporter.report(userId, videoId, action)`（visitorId 模式 userId 为空仍上报） |
+| 分享 | 按钮 tap → `reporter.report(userId, videoId, 'share')`（计数）；页面 `onShareAppMessage` 生成 share_id → `reporter.reportShare(...)` 写分享表 → 卡片 `{title: '<标题>｜已播放 N 次', path: '/pages/index/index?share_id=...', imageUrl: coverUrl}` |
+| 点击分享卡片进入 | 首页 onLoad 识别入口（query 含 share_id）→ 登录状态机就绪后：parseShareId 严格校验 → `reporter.reportShareClick(...)` → `GET /api/video/info?videoId=` 卡片视频置首（失败忽略）→ `GET /api/video/recommend?shareId=` 列表追加其后（热启动经 onShow 接管，同一入口不重复执行） |
 
 ---
 
@@ -1290,6 +1412,22 @@ function report(userId, videoId, action) {
 
 7. 热门候选池（job-service 维护，推荐服务召回读取）
    video:popular ZSet（top 100）→ 推荐服务召回策略直接读 ZSet，无独立热门接口
+
+8. 分享与点击卡片进入
+   分享: 用户点击分享按钮 → 微信分享面板（button open-type="share"）
+     → 页面 onShareAppMessage 生成 share_id（当前用户身份 + 视频ID + 时间戳）
+     → 上报: action=share → t_video_action_log（计数聚合）+ POST /api/log/share → t_share_log
+     → 卡片下发: path=/pages/index/index?share_id=...，标题拼接播放次数，封面为视频封面
+
+   点击卡片进入: 好友点击分享卡片 → 小程序启动（scene=1007/1008/1044，query 含 share_id）
+     热启动（已在运行中被卡片拉起）onLoad 不重跑，由 onShow 接管：识别新 share_id 后重置 feed 重新走卡片流程，同一入口不重复执行
+     → 首页识别卡片进入，暂不加载推荐 → app.js 登录状态机（缓存恢复/wx.login/visitorId 兜底/拦截）
+     → 身份就绪（onLoginReady）→ parseShareId 严格校验（仅前端格式校验，防坏数据不防伪造；
+        解析出的是分享者数据，与当前用户身份严格区分）
+     → POST /api/log/share-click → t_share_click_log（卡片 video_id，解析失败为 0）
+     → GET /api/video/info?videoId= 卡片视频置首（失败/下架忽略）→ 补报曝光
+     → GET /api/video/recommend?shareId=...（备用参数）列表追加其后 → 正常刷流
+     → 卡片视频再次分享与正常分享逻辑一致（当前点击者身份 + 卡片视频ID 生成新 share_id）
 ```
 
 ---

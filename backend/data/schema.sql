@@ -103,3 +103,39 @@ CREATE TABLE IF NOT EXISTS t_video_action_log (
     PRIMARY KEY (id),
     KEY idx_video_action_time (video_id, action, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='视频行为日志表';
+
+-- ============================================================
+-- 5. 分享与点击卡片日志表 (日志服务 :8084 管理)
+--    分享行为上报（t_share_log）+ 点击卡片进入上报（t_share_click_log）
+-- ============================================================
+CREATE TABLE IF NOT EXISTS t_share_log (
+    id           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '日志ID',
+    user_id      BIGINT       NOT NULL DEFAULT 0      COMMENT '分享者用户ID（visitorId 模式为 0）',
+    visitor_id   VARCHAR(64)  NOT NULL DEFAULT ''     COMMENT '分享者访客ID（BASE62随机串，长度可配）',
+    video_id     BIGINT       NOT NULL                COMMENT '被分享的视频ID',
+    share_id     VARCHAR(64)  NOT NULL                COMMENT '分享ID（share_id 协议串）',
+    entry_source VARCHAR(32)  NOT NULL DEFAULT ''     COMMENT '业务入口归类（预留）: share_card/manual_open/ad_traffic',
+    scene        INT          NULL                    COMMENT '微信原始场景值（预留，如 1007 单聊/1008 群聊/1044 朋友圈）',
+    ip           VARCHAR(64)  NOT NULL DEFAULT ''     COMMENT '客户端IP（服务端解析）',
+    created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '上报时间',
+    PRIMARY KEY (id),
+    KEY idx_share_video_time (video_id, created_at),
+    KEY idx_share_share_id (share_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户分享表';
+
+CREATE TABLE IF NOT EXISTS t_share_click_log (
+    id            BIGINT      NOT NULL AUTO_INCREMENT COMMENT '日志ID',
+    user_id       BIGINT      NOT NULL DEFAULT 0      COMMENT '点击者用户ID（visitorId 模式为 0）',
+    visitor_id    VARCHAR(64) NOT NULL DEFAULT ''     COMMENT '点击者访客ID',
+    share_user    BIGINT      NOT NULL DEFAULT 0      COMMENT '分享者用户ID（share_id 解析出；flag=0 时有值，flag=1 或解析失败为 0）',
+    share_visitor VARCHAR(64) NOT NULL DEFAULT ''     COMMENT '分享者访客ID（share_id 解析出；flag=1 时有值，flag=0 或解析失败为空串）',
+    video_id      BIGINT      NOT NULL DEFAULT 0      COMMENT '卡片视频ID（解析失败为 0）',
+    share_id      VARCHAR(64) NOT NULL                COMMENT '卡片携带的 share_id 原始串（解析失败也原样保留）',
+    entry_source  VARCHAR(32) NOT NULL DEFAULT ''     COMMENT '业务入口归类（预留）: share_card/manual_open/ad_traffic',
+    scene         INT         NULL                    COMMENT '微信原始场景值（1007 单聊/1008 群聊/1044 朋友圈等）',
+    ip            VARCHAR(64) NOT NULL DEFAULT ''     COMMENT '客户端IP（服务端解析）',
+    created_at    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '上报时间',
+    PRIMARY KEY (id),
+    KEY idx_click_share_id (share_id),
+    KEY idx_click_video_time (video_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户点击卡片表';

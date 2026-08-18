@@ -1,8 +1,14 @@
 package com.minispread.log.service.impl;
 
+import com.minispread.log.dto.ShareClickLogRequest;
+import com.minispread.log.dto.ShareLogRequest;
 import com.minispread.log.entity.LoginLog;
+import com.minispread.log.entity.ShareClickLog;
+import com.minispread.log.entity.ShareLog;
 import com.minispread.log.entity.VideoActionLog;
 import com.minispread.log.mapper.LoginLogMapper;
+import com.minispread.log.mapper.ShareClickLogMapper;
+import com.minispread.log.mapper.ShareLogMapper;
 import com.minispread.log.mapper.VideoActionLogMapper;
 import com.minispread.log.redis.ExposureRedis;
 import com.minispread.log.service.LogService;
@@ -28,6 +34,8 @@ public class LogServiceImpl implements LogService {
     private final LoginLogMapper loginLogMapper;
     private final VideoActionLogMapper videoActionLogMapper;
     private final ExposureRedis exposureRedis;
+    private final ShareLogMapper shareLogMapper;
+    private final ShareClickLogMapper shareClickLogMapper;
 
     /**
      * 异步处理日志写入
@@ -61,5 +69,68 @@ public class LogServiceImpl implements LogService {
                 }
                 break;
         }
+    }
+
+    /**
+     * 异步处理分享上报: 只写 t_share_log
+     * shareId 为空 → 忽略（脏数据不入库）
+     */
+    @Override
+    @Async
+    public void processShare(ShareLogRequest request, String ip) {
+        if (request == null || isBlank(request.getShareId())) {
+            log.warn("分享上报 shareId 为空, 忽略");
+            return;
+        }
+        shareLogMapper.insert(new ShareLog(
+                idOrZero(request.getUserId()),
+                strOrEmpty(request.getVisitorId()),
+                idOrZero(request.getVideoId()),
+                request.getShareId(),
+                strOrEmpty(request.getEntrySource()),
+                request.getScene(),
+                ip));
+        log.debug("分享日志已写入: userId={}, videoId={}, shareId={}",
+                request.getUserId(), request.getVideoId(), request.getShareId());
+    }
+
+    /**
+     * 异步处理点击分享卡片上报: 只写 t_share_click_log
+     * shareId 为空 → 忽略（脏数据不入库）
+     */
+    @Override
+    @Async
+    public void processShareClick(ShareClickLogRequest request, String ip) {
+        if (request == null || isBlank(request.getShareId())) {
+            log.warn("点击卡片上报 shareId 为空, 忽略");
+            return;
+        }
+        shareClickLogMapper.insert(new ShareClickLog(
+                idOrZero(request.getUserId()),
+                strOrEmpty(request.getVisitorId()),
+                idOrZero(request.getShareUser()),
+                strOrEmpty(request.getShareVisitor()),
+                idOrZero(request.getVideoId()),
+                request.getShareId(),
+                strOrEmpty(request.getEntrySource()),
+                request.getScene(),
+                ip));
+        log.debug("点击卡片日志已写入: userId={}, videoId={}, shareId={}, scene={}",
+                request.getUserId(), request.getVideoId(), request.getShareId(), request.getScene());
+    }
+
+    /** null → 0L 兜底 */
+    private static Long idOrZero(Long id) {
+        return id == null ? 0L : id;
+    }
+
+    /** null → 空串兜底 */
+    private static String strOrEmpty(String s) {
+        return s == null ? "" : s;
+    }
+
+    /** 空串/空白串判断 */
+    private static boolean isBlank(String s) {
+        return s == null || s.trim().isEmpty();
     }
 }

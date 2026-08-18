@@ -2,9 +2,10 @@
  * action-bar 组件
  *
  * 视频右侧操作栏:
- * - 分享（调微信分享面板）
+ * - 分享（button open-type="share" 调起微信分享面板，触发页面 onShareAppMessage）
  *
- * 每次操作同时通过 reporter 上报日志到日志服务
+ * tap 回调负责分享计数上报（写 t_video_action_log，job-service 聚合）；
+ * 分享归因表（t_share_log）由页面 onShareAppMessage 上报
  */
 const reporter = require('../../utils/reporter')
 
@@ -25,21 +26,10 @@ Component({
 
   methods: {
     /**
-     * 分享
-     * 调用微信小程序分享 API
+     * 分享按钮 tap（open-type="share" 调起面板时同时触发）
+     * 仅上报分享计数；share_id 生成与 t_share_log 上报在页面 onShareAppMessage
      */
     onShare() {
-      // 调微信分享面板（需要页面定义 onShareAppMessage）
-      wx.showShareMenu({
-        withShareTicket: true,
-        menus: ['shareAppMessage', 'shareTimeline']
-      })
-
-      // 也可以直接触发分享（通过 button 组件的 open-type="share"）
-      // 这里通过 wx.shareAppMessage 需要在 Page 中定义 onShareAppMessage
-      // 简单处理: 触发自定义事件给父页面
-      this.triggerEvent('share', { videoId: this.properties.video.id })
-
       reporter.report(this.properties.userId, this.properties.video.id, 'share')
     }
   }

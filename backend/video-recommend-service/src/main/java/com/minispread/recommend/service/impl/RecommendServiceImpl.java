@@ -45,7 +45,7 @@ public class RecommendServiceImpl implements RecommendService {
      * 获取个性化推荐
      */
     @Override
-    public Map<String, Object> getRecommend(Long userId, int page, int size, String visitorId) {
+    public Map<String, Object> getRecommend(Long userId, int page, int size, String visitorId, String shareId) {
         // ============ 步骤① 召回：只读 Redis ============
         // 1. 召回策略获取候选 ID（去重保序）
         List<Long> candidateIds = recallManager.recall();
@@ -98,8 +98,13 @@ public class RecommendServiceImpl implements RecommendService {
         result.put("size", size);
         result.put("hasMore", hasMore);
 
-        log.info("推荐视频: userId={}, visitorId={}, page={}, 候选 {} 条, 去重 {} 条, 特征过滤后 {} 条, 返回 {} 条",
-                userId, visitorId, page, candidateIds.size(), seenIds.size(), eligibleIds.size(), voList.size());
+        // shareId 备用参数: 仅回显（非空时），不参与任何过滤/切片
+        if (shareId != null && !shareId.isEmpty()) {
+            result.put("shareId", shareId);
+        }
+
+        log.info("推荐视频: userId={}, visitorId={}, shareId={}, page={}, 候选 {} 条, 去重 {} 条, 特征过滤后 {} 条, 返回 {} 条",
+                userId, visitorId, shareId, page, candidateIds.size(), seenIds.size(), eligibleIds.size(), voList.size());
         return result;
     }
 
@@ -164,5 +169,20 @@ public class RecommendServiceImpl implements RecommendService {
      */
     void addHistory(Long userId, String visitorId, List<Long> videoIds) {
         videoCache.addSeenVideoIds(userId, visitorId, videoIds);
+    }
+
+    /**
+     * 按 ID 获取单个上架视频信息
+     * 复用步骤②补全查询（自带 WHERE status=1，下架/不存在均查不到）
+     *
+     * @return 视频 VO；不存在或已下架返回 null
+     */
+    @Override
+    public VideoVO getVideoInfo(Long videoId) {
+        List<Video> videos = videoMapper.selectByIdsIn(Collections.singletonList(videoId));
+        if (videos.isEmpty()) {
+            return null;
+        }
+        return VideoVO.from(videos.get(0), cdnDomain);
     }
 }
