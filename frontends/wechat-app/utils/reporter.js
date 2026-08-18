@@ -4,7 +4,6 @@
  *
  * action 枚举:
  *   login    — 用户登录
- *   refresh  — 下拉刷新
  *   exposure — 视频曝光（swiper 切换到该视频）
  *   play     — 视频开始播放
  *   click    — 点击视频
@@ -15,7 +14,7 @@ const api = require('./api')
 /**
  * 上报用户行为日志
  * @param {number} userId  用户ID（visitorId 模式下可为空，仍上报）
- * @param {number} videoId 视频ID（login/refresh 时传 null 或 0）
+ * @param {number} videoId 视频ID（login 时传 null 或 0）
  * @param {string} action  行为类型
  */
 function report(userId, videoId, action) {

@@ -29,7 +29,6 @@ public class LogController {
      *
      * action 枚举:
      *   login    — 用户登录（仅 userId，与视频无关）
-     *   refresh  — 下拉刷新（仅 userId，与视频无关）
      *   exposure — 视频曝光
      *   play     — 视频播放
      *   share    — 分享

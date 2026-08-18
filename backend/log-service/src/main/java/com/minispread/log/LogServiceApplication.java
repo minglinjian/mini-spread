@@ -8,7 +8,7 @@ import org.springframework.scheduling.annotation.EnableAsync;
 /**
  * 日志服务 — 行为日志接收、路由写库
  * 端口: 8084
- * 数据表: t_login_log, t_refresh_log, t_video_action_log
+ * 数据表: t_login_log, t_video_action_log
  *
  * 纯上报服务: 不调任何其他服务，不做计数或统计
  */

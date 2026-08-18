@@ -89,21 +89,7 @@ CREATE TABLE IF NOT EXISTS t_login_log (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户登录日志表';
 
 -- ============================================================
--- 4. 用户下拉刷新日志表 (日志服务 :8084 管理)
---    与视频无关，仅记录用户何时下拉刷新
--- ============================================================
-CREATE TABLE IF NOT EXISTS t_refresh_log (
-    id          BIGINT          NOT NULL AUTO_INCREMENT  COMMENT '日志ID',
-    user_id     BIGINT          NOT NULL                 COMMENT '用户ID',
-    visitor_id  VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '访客ID（BASE62随机串，长度可配）',
-    ip          VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '客户端IP',
-    created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '下拉时间',
-    PRIMARY KEY (id),
-    KEY idx_user_time (user_id, created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户下拉刷新日志表';
-
--- ============================================================
--- 5. 视频行为日志表 (日志服务 :8084 管理)
+-- 4. 视频行为日志表 (日志服务 :8084 管理)
 --    与视频ID关联，供推荐服务定时聚合计数
 -- ============================================================
 CREATE TABLE IF NOT EXISTS t_video_action_log (

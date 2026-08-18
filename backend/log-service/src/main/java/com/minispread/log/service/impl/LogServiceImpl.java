@@ -1,10 +1,8 @@
 package com.minispread.log.service.impl;
 
 import com.minispread.log.entity.LoginLog;
-import com.minispread.log.entity.RefreshLog;
 import com.minispread.log.entity.VideoActionLog;
 import com.minispread.log.mapper.LoginLogMapper;
-import com.minispread.log.mapper.RefreshLogMapper;
 import com.minispread.log.mapper.VideoActionLogMapper;
 import com.minispread.log.redis.ExposureRedis;
 import com.minispread.log.service.LogService;
@@ -18,7 +16,6 @@ import org.springframework.stereotype.Service;
  *
  * 根据 action 类型路由到不同表:
  * - "login"     → t_login_log        (与视频无关)
- * - "refresh"   → t_refresh_log      (与视频无关)
  * - 其余        → t_video_action_log (与视频关联)
  *
  * 曝光( exposure )额外实时写入 Redis ZSet，供推荐侧去重。
@@ -29,7 +26,6 @@ import org.springframework.stereotype.Service;
 public class LogServiceImpl implements LogService {
 
     private final LoginLogMapper loginLogMapper;
-    private final RefreshLogMapper refreshLogMapper;
     private final VideoActionLogMapper videoActionLogMapper;
     private final ExposureRedis exposureRedis;
 
@@ -50,12 +46,6 @@ public class LogServiceImpl implements LogService {
                 // 登录日志 — 与视频无关
                 loginLogMapper.insert(new LoginLog(userId, visitorId, ip));
                 log.debug("登录日志已写入: userId={}, visitorId={}, ip={}", userId, visitorId, ip);
-                break;
-
-            case "refresh":
-                // 下拉刷新日志 — 与视频无关
-                refreshLogMapper.insert(new RefreshLog(userId, visitorId, ip));
-                log.debug("下拉日志已写入: userId={}, visitorId={}, ip={}", userId, visitorId, ip);
                 break;
 
             default:

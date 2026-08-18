@@ -3,7 +3,6 @@
  *
  * 核心功能:
  * - 纵向 swiper 滑动切换视频
- * - 下拉刷新（重新加载第一页）
  * - 触底加载更多
  * - 滑动曝光上报
  * - 播放/点击事件上报
@@ -43,7 +42,7 @@ Page({
   },
 
   onLoad() {
-    // 请求代次：用于丢弃过期响应（下拉刷新会使在途请求失效）
+    // 请求代次：用于丢弃过期响应（登录补偿重载会使在途请求失效）
     this._requestSeq = 0
 
     // 无 userId 也加载（visitorId 模式），userId 获取交给 app.js 状态机
@@ -75,7 +74,7 @@ Page({
   },
 
   /**
-   * 拼推荐接口 URL: 实时读最新 userId（迟到登录后加载更多/刷新自然带上）
+   * 拼推荐接口 URL: 实时读最新 userId（迟到登录后加载更多自然带上）
    * 无 userId 不传该参数，仅靠 visitorId 去重
    */
   buildRecommendUrl(page) {
@@ -98,11 +97,11 @@ Page({
     const page = this.data.page
     const url = this.buildRecommendUrl(page)
 
-    // 请求代次：响应回来时若期间已有更新的请求（如下拉刷新），丢弃本次响应
+    // 请求代次：响应回来时若期间已有更新的请求（如登录补偿重载），丢弃本次响应
     const seq = ++this._requestSeq
 
     api.call('GET', url).then(data => {
-      // 过期响应：期间发生过下拉刷新等更新请求，直接丢弃
+      // 过期响应：期间发生过登录补偿重载等更新请求，直接丢弃
       if (seq !== this._requestSeq) {
         this.setData({ loadingMore: false })
         return
@@ -206,56 +205,6 @@ Page({
    */
   onSwiperTransition(e) {
     // 预留，暂不处理
-  },
-
-  /**
-   * 下拉刷新
-   * 重置到第一页，重新加载
-   */
-  onPullDownRefresh() {
-    // 先同步最新 userId（迟到登录后刷新自然带上）
-    const url = this.buildRecommendUrl(1)
-
-    // 上报下拉刷新
-    reporter.report(this.data.userId, null, 'refresh')
-
-    // 请求代次 +1：使在途的加载/刷新请求全部失效
-    const seq = ++this._requestSeq
-
-    this.setData({
-      page: 1,
-      videos: [],
-      hasMore: true,
-      currentIndex: 0,
-      loadingMore: false
-    })
-
-    // 新一轮加载周期，重置"没有更多"提示标记
-    this._noMoreToastShown = false
-
-    // 加载完成后停止刷新动画
-    api.call('GET', url).then(data => {
-      // 过期响应：期间触发了更新的请求，丢弃
-      if (seq !== this._requestSeq) {
-        wx.stopPullDownRefresh()
-        return
-      }
-
-      const newVideos = data.list || []
-
-      this.setData({
-        videos: newVideos,
-        hasMore: data.hasMore !== false
-      })
-      wx.stopPullDownRefresh()
-
-      // 刷新后 swiper current 重置不触发 bindchange，首条视频曝光补报
-      this.reportFirstVideoExposure(newVideos)
-    }).catch(err => {
-      if (seq !== this._requestSeq) return
-      console.error('刷新失败:', err)
-      wx.stopPullDownRefresh()
-    })
   },
 
   /**

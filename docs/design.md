@@ -92,7 +92,7 @@ job-service 内部:
 | **用户服务** | 8081 | 用户登录、注册、新用户判断 | `t_user` |
 | **视频管理服务** | 8082 | 上传、下架、发布、修改、分页列表搜索、JWT 登录认证 | `t_video_info` |
 | **视频推荐服务** | 8083 | 个性化推荐（召回只读 Redis + 特征过滤读 Redis + ID 补全读 MySQL）、曝光/下发 ZSet 双通道去重过滤 | — |
-| **日志服务** | 8084 | 行为日志接收、异步写入；曝光额外实时写 Redis ZSet（不计数不统计） | `t_login_log`, `t_refresh_log`, `t_video_action_log` |
+| **日志服务** | 8084 | 行为日志接收、异步写入；曝光额外实时写 Redis ZSet（不计数不统计） | `t_login_log`, `t_video_action_log` |
 | **定时任务服务** | 8085 | 定时聚合 t_video_action_log → upsert t_video_stat 计数 → 写 Redis 热门 ZSet；定时写视频特征缓存 video:feature:{id} | `t_video_stat` |
 
 ---
@@ -400,18 +400,6 @@ CSV: 标题,分类,关键词,标签,https://xx.com/covers/001.jpg,https://xx.com
 
 索引：`idx_user_time (user_id, created_at)`
 
-### 用户下拉日志表 `t_refresh_log` — 日志服务管理
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| id | BIGINT PK | 自增主键 |
-| user_id | BIGINT | 用户 |
-| visitor_id | VARCHAR(64) | 访客ID |
-| ip | VARCHAR(64) | 客户端IP |
-| created_at | DATETIME | 下拉时间 |
-
-索引：`idx_user_time (user_id, created_at)`
-
 ### 视频行为日志表 `t_video_action_log` — 日志服务管理
 
 | 字段 | 类型 | 说明 |
@@ -709,10 +697,9 @@ POST /api/log/action
 逻辑：
 - 根据 action 分流：
   - `login` → 写入 `t_login_log`
-  - `refresh` → 写入 `t_refresh_log`
   - 其余 → 写入 `t_video_action_log`（含 videoId）
 - 服务端解析客户端真实 IP：`X-Forwarded-For` 首个地址 → `X-Real-IP` → `remoteAddr`（nginx 已配置透传）
-- `visitorId`、`ip` 随日志写入三张表
+- `visitorId`、`ip` 随日志写入两张表
 - **`exposure` 额外实时写入 Redis ZSet**（`user:exposure:{userId}` 或 `visitor:exposure:{visitorId}`，score=秒级时间戳），供推荐侧去重；先落库后写 Redis，Redis 失败不影响日志
 - `@Async` 异步写入。**仅写日志，不做任何计数或统计。**
 
@@ -1005,7 +992,6 @@ LogController
     → logService.process(userId, videoId, action)
       → 根据 action 类型路由到不同表:
         action = "login"  → loginLogMapper.insert(userId)
-        action = "refresh" → refreshLogMapper.insert(userId)
         其他               → videoActionLogMapper.insert(userId, videoId, action)
 ```
 
@@ -1014,7 +1000,6 @@ LogController
 public void process(Long userId, Long videoId, String action) {
     switch (action) {
         case "login"   → loginLogMapper.insert(new LoginLog(userId));
-        case "refresh" → refreshLogMapper.insert(new RefreshLog(userId));
         default        → videoActionLogMapper.insert(new VideoActionLog(userId, videoId, action));
     }
 }
@@ -1205,7 +1190,7 @@ userId 状态机（3 态 + 拦截分支）:
 
 ```js
 function report(userId, videoId, action) {
-  // login/refresh 与视频无关，videoId 传 null
+  // login 与视频无关，videoId 传 null
   // userId 可为空（visitorId 模式），所有行为均上报
   // visitorId 由 api.js 自动携带，无需手动传
   api.call('POST', '/api/log/action', { userId, videoId: videoId || 0, action })
@@ -1216,7 +1201,7 @@ function report(userId, videoId, action) {
 
 | 文件 | 职责 |
 |------|------|
-| `pages/index` | swiper 纵向视频流，下拉刷新，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId（加载更多/下拉刷新自然带上）；userId 与 visitorId 皆无时展示"重新登录"拦截视图（app 通知进入/解锁） |
+| `pages/index` | swiper 纵向视频流，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId（加载更多自然带上）；userId 与 visitorId 皆无时展示"重新登录"拦截视图（app 通知进入/解锁） |
 | `components/video-card` | 播放/暂停切换（抖音式：暂停居中 ▶、点画面暂停）、封面、拖拽进度条 + 时间显示（seek）、标题两行省略 + 底部渐变遮罩 |
 | `components/action-bar` | 分享按钮（抖音式 URL 编码 SVG data-URI 弧形箭头图标 + 计数）+ 上报 |
 
@@ -1227,7 +1212,6 @@ function report(userId, videoId, action) {
 | 登录 | `api.call('POST', '/api/user/login', {code})` + `reporter.report(userId, null, 'login')`（获取链路见 app.js 状态机） |
 | 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...&page=...&size=...')`（无 userId 不传该参数；api.js 自动附 visitorId，参与曝光/下发去重合并过滤） |
 | 滑动曝光 | `reporter.report(userId, videoId, 'exposure')`（log-service 实时写 Redis 曝光 ZSet；visitorId 模式 userId 为空仍上报） |
-| 下拉刷新 | `reporter.report(userId, null, 'refresh')` |
 | 分享/播放 | `reporter.report(userId, videoId, action)`（visitorId 模式 userId 为空仍上报） |
 
 ---
@@ -1256,7 +1240,6 @@ function report(userId, videoId, action) {
 3. 用户行为上报
    日志服务 :8084 POST /api/log/action（携带 visitorId；服务端解析客户端真实 IP）
      → action="login"  → INSERT t_login_log（visitor_id, ip）
-     → action="refresh" → INSERT t_refresh_log（visitor_id, ip）
      → 其他(action+videoId) → INSERT t_video_action_log（visitor_id, ip）
      → action="exposure" → 额外实时写 Redis ZSet user/visitor:exposure:{id}（score=秒级时间戳，容量 500，TTL 7 天）
 
