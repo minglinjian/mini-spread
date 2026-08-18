@@ -88,7 +88,7 @@ POST /api/log/share        → 只写 t_share_log
 POST /api/log/share-click  → 只写 t_share_click_log
 ```
 
-- 独立 DTO：`ShareLogRequest { userId, videoId, shareId, entrySource?, scene? }`；`ShareClickLogRequest { userId, videoId, shareId, shareUser, shareVisitor, entrySource?, scene? }`
+- 独立 DTO：`ShareLogRequest { userId, videoId, shareId, visitorId, entrySource?, scene? }`；`ShareClickLogRequest { userId, videoId, shareId, shareUser, shareVisitor, visitorId, entrySource?, scene? }`（visitorId 由小程序 api.js 自动附带，与 ActionRequest 一致）
 - 与现有 action 端点同风格：`resolveClientIp` 解析 IP（X-Forwarded-For 首址 → X-Real-IP → remoteAddr）、`@Async` 异步写入、响应 `{code:200, data:null}`
 - `shareId` 为空 → log.warn 忽略不入库；`videoId` 点击表允许 0（解析失败场景）；`scene` 可为 null（分享端点现在不传）
 - 现有 `/api/log/action` 及 share 计数链路（t_video_action_log → job-service → t_video_stat）完全不动
