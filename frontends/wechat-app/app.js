@@ -81,6 +81,10 @@ App({
 
       // 两者皆无 → 拦截（手动重试计数在 blockForLogin 内处理）
       this.blockForLogin(isManualRetry)
+    } catch (err) {
+      // 兜底: 链路内同步异常（如 Storage 读写抛错）也进入拦截视图，不留白屏
+      console.error('登录链路异常:', err)
+      this.blockForLogin(isManualRetry)
     } finally {
       this._loginRunning = false
     }
@@ -91,6 +95,8 @@ App({
    * 手动重试失败轮数 ≥ manualRetryLimit 后按钮置灰，本次打开不再响应
    */
   retryLogin() {
+    // 永久拦截态不再响应（按钮置灰为 UI 强制，此处为程序化防御）
+    if (this.globalData.blockedPermanently) return
     this.runLoginFlow(true)
   },
 

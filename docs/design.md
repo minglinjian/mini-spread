@@ -1224,6 +1224,7 @@ function report(userId, videoId, action) {
 1. 小程序启动
    runLoginFlow（详见「微信小程序前端设计」章节，每次打开走一遍）:
      查缓存 userId → 命中直接恢复（无登录日志）
+     未命中 → 页面首屏推荐请求与曝光上报先于身份获取完成，无 userId/visitorId（后端对无身份写入已兜底，仅影响去重效果与首条日志的 visitor_id 字段）
      未命中 → 串行尝试获取，最多 loginAttempts(2) 次 wx.login → 用户服务 :8081 POST /api/user/login
        → 服务端调 jscode2session → 真实 openId
        → 新用户 INSERT t_user → 返回 userId + isNew
