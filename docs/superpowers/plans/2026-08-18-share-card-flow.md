@@ -1,6 +1,6 @@
 # 小程序分享与点击卡片进入 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 打通小程序分享完整链路：分享时生成 share_id 并落分享表（卡片标题含播放次数），好友点击卡片进入后经登录状态机 → 解析校验 → 上报点击表 → 卡片视频置首播放 → 推荐列表追加其后，并预留入口场景字段。
 
@@ -34,14 +34,14 @@
 - Consumes: 无（首个任务）
 - Produces: 表 `t_share_log`、`t_share_click_log`（Task 2 写入）
 
-- [ ] **Step 1: 记录任务基准 commit（供 Task 10 合并用）**
+- [x] **Step 1: 记录任务基准 commit（供 Task 10 合并用）**
 
 ```bash
 git rev-parse HEAD > /tmp/share-card-base
 cat /tmp/share-card-base
 ```
 
-- [ ] **Step 2: schema.sql 末尾追加两张新表**
+- [x] **Step 2: schema.sql 末尾追加两张新表**
 
 在 [schema.sql](backend/data/schema.sql) 文件末尾（`t_video_action_log` 建表语句之后）追加：
 
@@ -79,17 +79,17 @@ CREATE TABLE IF NOT EXISTS t_share_click_log (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户点击卡片表';
 ```
 
-- [ ] **Step 3: 导入本地 MySQL（Homebrew 服务）**
+- [x] **Step 3: 导入本地 MySQL（Homebrew 服务）**
 
 Run: `mysql -h127.0.0.1 -uroot -proot mini_spread < backend/data/schema.sql`
 Expected: 无输出，退出码 0（全部 IF NOT EXISTS，幂等）。
 
-- [ ] **Step 4: 验证两张表结构**
+- [x] **Step 4: 验证两张表结构**
 
 Run: `mysql -h127.0.0.1 -uroot -proot mini_spread -e "SHOW CREATE TABLE t_share_log\G SHOW CREATE TABLE t_share_click_log\G"`
 Expected: 两表均存在，字段、默认值、注释、索引与 Step 2 DDL 完全一致。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add backend/data/schema.sql
@@ -119,7 +119,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
   - `POST /api/log/share`（body: `{userId, videoId, shareId, visitorId, entrySource?, scene?}`）→ 写 t_share_log；shareId 为空 → 忽略不入库；响应 `{code:200, data:null}`
   - `POST /api/log/share-click`（body: `{userId, videoId, shareId, shareUser, shareVisitor, visitorId, entrySource?, scene?}`）→ 写 t_share_click_log；shareId 为空 → 忽略不入库；响应 `{code:200, data:null}`
 
-- [ ] **Step 1: 创建 ShareLogRequest DTO**
+- [x] **Step 1: 创建 ShareLogRequest DTO**
 
 ```java
 package com.minispread.log.dto;
@@ -152,7 +152,7 @@ public class ShareLogRequest {
 }
 ```
 
-- [ ] **Step 2: 创建 ShareClickLogRequest DTO**
+- [x] **Step 2: 创建 ShareClickLogRequest DTO**
 
 ```java
 package com.minispread.log.dto;
@@ -191,7 +191,7 @@ public class ShareClickLogRequest {
 }
 ```
 
-- [ ] **Step 3: 创建 ShareLog 实体**
+- [x] **Step 3: 创建 ShareLog 实体**
 
 ```java
 package com.minispread.log.entity;
@@ -251,7 +251,7 @@ public class ShareLog {
 }
 ```
 
-- [ ] **Step 4: 创建 ShareClickLog 实体**
+- [x] **Step 4: 创建 ShareClickLog 实体**
 
 ```java
 package com.minispread.log.entity;
@@ -319,7 +319,7 @@ public class ShareClickLog {
 }
 ```
 
-- [ ] **Step 5: 创建两个 Mapper**
+- [x] **Step 5: 创建两个 Mapper**
 
 ```java
 package com.minispread.log.mapper;
@@ -351,7 +351,7 @@ public interface ShareClickLogMapper extends BaseMapper<ShareClickLog> {
 }
 ```
 
-- [ ] **Step 6: LogService 接口新增两个方法**
+- [x] **Step 6: LogService 接口新增两个方法**
 
 在 [LogService.java](backend/log-service/src/main/java/com/minispread/log/service/LogService.java) 的 import 区（`package` 行后）加：
 
@@ -381,7 +381,7 @@ import com.minispread.log.dto.ShareLogRequest;
     void processShareClick(ShareClickLogRequest request, String ip);
 ```
 
-- [ ] **Step 7: LogServiceImpl 实现两个方法**
+- [x] **Step 7: LogServiceImpl 实现两个方法**
 
 [LogServiceImpl.java](backend/log-service/src/main/java/com/minispread/log/service/impl/LogServiceImpl.java) 三处修改：
 
@@ -470,7 +470,7 @@ import com.minispread.log.mapper.ShareLogMapper;
     }
 ```
 
-- [ ] **Step 8: LogController 新增两个端点**
+- [x] **Step 8: LogController 新增两个端点**
 
 [LogController.java](backend/log-service/src/main/java/com/minispread/log/controller/LogController.java) 两处修改：
 
@@ -524,12 +524,12 @@ import com.minispread.log.dto.ShareLogRequest;
     }
 ```
 
-- [ ] **Step 9: 编译检查**
+- [x] **Step 9: 编译检查**
 
 Run: `cd backend/log-service && mvn -s settings.xml compile -q`
 Expected: BUILD SUCCESS，无编译错误。
 
-- [ ] **Step 10: 后台启动 log-service 并冒烟**
+- [x] **Step 10: 后台启动 log-service 并冒烟**
 
 ```bash
 cd backend/log-service
@@ -537,7 +537,7 @@ SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run
 ```
 （后台运行；等待日志出现 `Started LogServiceApplication` 后执行 Step 11。前置：Homebrew MySQL/Redis 已启动。）
 
-- [ ] **Step 11: curl 冒烟验证**
+- [x] **Step 11: curl 冒烟验证**
 
 ```bash
 # ① 分享上报 → code 200
@@ -561,18 +561,18 @@ curl -s -X POST 'http://localhost:8084/api/log/share' -H 'Content-Type: applicat
 # Expected: {"code":200,"data":null}，日志出现 "分享上报 shareId 为空, 忽略"
 ```
 
-- [ ] **Step 12: 查库验证落行**
+- [x] **Step 12: 查库验证落行**
 
 Run: `mysql -h127.0.0.1 -uroot -proot mini_spread -e "SELECT id,user_id,visitor_id,video_id,share_id,entry_source,scene,ip,created_at FROM t_share_log ORDER BY id DESC LIMIT 3; SELECT id,user_id,visitor_id,share_user,share_visitor,video_id,share_id,entry_source,scene,ip FROM t_share_click_log ORDER BY id DESC LIMIT 3;"`
 Expected:
 - t_share_log 恰 1 行（① 的数据；④ 未入库）：user_id=1、visitor_id=Ab3dEf9Gh2Jk、video_id=2、share_id=0022a17、entry_source=''、scene=NULL、ip=127.0.0.1
 - t_share_click_log 恰 2 行（②③）：② user_id=3、share_user=1、share_visitor=''、video_id=2、scene=1007；③ video_id=0、share_user=0、scene=1008；ip=127.0.0.1
 
-- [ ] **Step 13: 停止 log-service 进程**
+- [x] **Step 13: 停止 log-service 进程**
 
 停止 Step 10 启动的后台进程（Ctrl+C 或 kill）。
 
-- [ ] **Step 14: Commit**
+- [x] **Step 14: Commit**
 
 ```bash
 git add backend/log-service/src/main/java
@@ -594,7 +594,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - Consumes: 无（独立改动）
 - Produces: `GET /api/video/recommend` 可选参数 `shareId`；非空时响应 `data` 回显 `shareId`
 
-- [ ] **Step 1: RecommendController 增加参数并透传**
+- [x] **Step 1: RecommendController 增加参数并透传**
 
 [RecommendController.java](backend/video-recommend-service/src/main/java/com/minispread/recommend/controller/RecommendController.java) 的 `recommend` 方法签名改为（并同步透传调用）：
 
@@ -620,7 +620,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
         Map<String, Object> data = recommendService.getRecommend(userId, page, size, visitorId, shareId);
 ```
 
-- [ ] **Step 2: RecommendService 接口签名更新**
+- [x] **Step 2: RecommendService 接口签名更新**
 
 [RecommendService.java](backend/video-recommend-service/src/main/java/com/minispread/recommend/service/RecommendService.java) 的 `getRecommend` 声明改为：
 
@@ -642,7 +642,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
     Map<String, Object> getRecommend(Long userId, int page, int size, String visitorId, String shareId);
 ```
 
-- [ ] **Step 3: RecommendServiceImpl 实现透传 + 回显**
+- [x] **Step 3: RecommendServiceImpl 实现透传 + 回显**
 
 [RecommendServiceImpl.java](backend/video-recommend-service/src/main/java/com/minispread/recommend/service/impl/RecommendServiceImpl.java) 三处修改：
 
@@ -669,12 +669,12 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
         }
 ```
 
-- [ ] **Step 4: 编译检查**
+- [x] **Step 4: 编译检查**
 
 Run: `cd backend/video-recommend-service && mvn -s settings.xml compile -q`
 Expected: BUILD SUCCESS。
 
-- [ ] **Step 5: 后台启动 recommend-service 并冒烟**
+- [x] **Step 5: 后台启动 recommend-service 并冒烟**
 
 ```bash
 cd backend/video-recommend-service
@@ -682,7 +682,7 @@ SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run
 ```
 （后台运行；等待 `Started RecommendServiceApplication`。注意：未设置 `MINI_SPREAD_RECOMMEND_VALID_CATES` 时列表为空属正常（fail-closed），不影响 shareId 回显验证。）
 
-- [ ] **Step 6: curl 冒烟验证**
+- [x] **Step 6: curl 冒烟验证**
 
 ```bash
 # 带 shareId → data 回显 shareId
@@ -694,11 +694,11 @@ curl -s 'http://localhost:8083/api/video/recommend?page=1&size=4'
 # Expected: {"code":200,"data":{...}}（无 shareId 字段）
 ```
 
-- [ ] **Step 7: 停止 recommend-service 进程**
+- [x] **Step 7: 停止 recommend-service 进程**
 
 停止 Step 5 启动的后台进程。
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add backend/video-recommend-service/src/main/java
@@ -720,7 +720,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - Consumes: `VideoMapper.selectByIdsIn(List<Long>)`（已存在，自带 status=1 过滤）、`VideoVO.from(Video, String)`（已存在）
 - Produces: `GET /api/video/info?videoId=1` → 上架视频返回 `{code:200, data: VideoVO}`（与推荐列表数据一致）；videoId 缺失/非正整数 → `{code:400, message}`；查无或下架 → `{code:404, message}`；业务错误均为 HTTP 200 + 非 200 code
 
-- [ ] **Step 1: RecommendService 接口新增 getVideoInfo**
+- [x] **Step 1: RecommendService 接口新增 getVideoInfo**
 
 [RecommendService.java](backend/video-recommend-service/src/main/java/com/minispread/recommend/service/RecommendService.java) 追加 import 与接口方法：
 
@@ -738,7 +738,7 @@ import com.minispread.recommend.dto.VideoVO;
     VideoVO getVideoInfo(Long videoId);
 ```
 
-- [ ] **Step 2: RecommendServiceImpl 实现**
+- [x] **Step 2: RecommendServiceImpl 实现**
 
 [RecommendServiceImpl.java](backend/video-recommend-service/src/main/java/com/minispread/recommend/service/impl/RecommendServiceImpl.java) 的 `addHistory` 方法之后追加：
 
@@ -759,7 +759,7 @@ import com.minispread.recommend.dto.VideoVO;
     }
 ```
 
-- [ ] **Step 3: RecommendController 新增 /info 端点**
+- [x] **Step 3: RecommendController 新增 /info 端点**
 
 [RecommendController.java](backend/video-recommend-service/src/main/java/com/minispread/recommend/controller/RecommendController.java) 的 `recommend` 方法之后追加：
 
@@ -802,12 +802,12 @@ import com.minispread.recommend.dto.VideoVO;
 import com.minispread.recommend.dto.VideoVO;
 ```
 
-- [ ] **Step 4: 编译检查**
+- [x] **Step 4: 编译检查**
 
 Run: `cd backend/video-recommend-service && mvn -s settings.xml compile -q`
 Expected: BUILD SUCCESS。
 
-- [ ] **Step 5: 后台启动 recommend-service 并冒烟**
+- [x] **Step 5: 后台启动 recommend-service 并冒烟**
 
 ```bash
 cd backend/video-recommend-service
@@ -815,7 +815,7 @@ SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run
 ```
 （后台运行；等待 `Started RecommendServiceApplication`。）
 
-- [ ] **Step 6: curl 冒烟验证**
+- [x] **Step 6: curl 冒烟验证**
 
 ```bash
 # ① 查一个上架视频 ID 备用
@@ -839,11 +839,11 @@ curl -s 'http://localhost:8083/api/video/info?videoId=999999999'
 # ⑤ 下架视频（若 ① 查到 id 也可直接对已下架 id 验证）→ code 404
 ```
 
-- [ ] **Step 7: 停止 recommend-service 进程**
+- [x] **Step 7: 停止 recommend-service 进程**
 
 停止 Step 5 启动的后台进程。
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add backend/video-recommend-service/src/main/java
@@ -867,7 +867,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
   - `entryInfo.getEntryInfo() → { scene, query }`；`entryInfo.classifyEntry(entry) → 'share_card' | 'manual_open'`（classifyEntry 为纯函数，不依赖 wx，node 可直跑验证）
   - `reporter.reportShare({ userId, videoId, shareId, entrySource })`；`reporter.reportShareClick({ userId, videoId, shareId, shareUser, shareVisitor, entrySource, scene })`；导出 `{ report, reportShare, reportShareClick }`
 
-- [ ] **Step 1: 创建 utils/entry.js**
+- [x] **Step 1: 创建 utils/entry.js**
 
 ```js
 /**
@@ -916,7 +916,7 @@ function classifyEntry(entry) {
 module.exports = { getEntryInfo, classifyEntry }
 ```
 
-- [ ] **Step 2: 写临时验证脚本（classifyEntry 纯函数用例）**
+- [x] **Step 2: 写临时验证脚本（classifyEntry 纯函数用例）**
 
 ```js
 /**
@@ -956,17 +956,17 @@ if (failures) {
 }
 ```
 
-- [ ] **Step 3: 运行验证脚本**
+- [x] **Step 3: 运行验证脚本**
 
 Run: `node /tmp/verify-entry.js`
 Expected: 全部 PASS（共 6 条），退出码 0。
 
-- [ ] **Step 4: 语法检查**
+- [x] **Step 4: 语法检查**
 
 Run: `node --check frontends/wechat-app/utils/entry.js`
 Expected: 无输出，退出码 0。
 
-- [ ] **Step 5: reporter.js 扩展两个上报**
+- [x] **Step 5: reporter.js 扩展两个上报**
 
 [reporter.js](frontends/wechat-app/utils/reporter.js) 整文件替换为：
 
@@ -1042,12 +1042,12 @@ function reportShareClick({ userId, videoId, shareId, shareUser, shareVisitor, e
 module.exports = { report, reportShare, reportShareClick }
 ```
 
-- [ ] **Step 6: 语法检查**
+- [x] **Step 6: 语法检查**
 
 Run: `node --check frontends/wechat-app/utils/reporter.js`
 Expected: 无输出，退出码 0。
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add frontends/wechat-app/utils/entry.js frontends/wechat-app/utils/reporter.js
@@ -1070,7 +1070,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - Consumes: `reporter.reportShare`（Task 5）、`shareIdUtil.generateShareId`（已存在，`utils/shareId.js`）、`visitor.getVisitorId()`（已存在）
 - Produces: 页面 `onShareAppMessage()`（button open-type="share" 调起微信分享面板时触发；返回 `{title, path, imageUrl}`）；`action-bar` 分享按钮真实调起分享面板
 
-- [ ] **Step 1: action-bar.wxml — view 改 button open-type="share"**
+- [x] **Step 1: action-bar.wxml — view 改 button open-type="share"**
 
 [action-bar.wxml](frontends/wechat-app/components/action-bar/action-bar.wxml) 整文件替换为：
 
@@ -1092,7 +1092,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 </view>
 ```
 
-- [ ] **Step 2: action-bar.wxss — button 样式重置**
+- [x] **Step 2: action-bar.wxss — button 样式重置**
 
 [action-bar.wxss](frontends/wechat-app/components/action-bar/action-bar.wxss) 的 `.action-item` 规则整段替换为：
 
@@ -1116,7 +1116,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 }
 ```
 
-- [ ] **Step 3: action-bar.js — onShare 简化为计数上报**
+- [x] **Step 3: action-bar.js — onShare 简化为计数上报**
 
 [action-bar.js](frontends/wechat-app/components/action-bar/action-bar.js) 整文件替换为：
 
@@ -1159,7 +1159,7 @@ Component({
 })
 ```
 
-- [ ] **Step 4: index.js — require 扩展 + onShareAppMessage**
+- [x] **Step 4: index.js — require 扩展 + onShareAppMessage**
 
 [index.js](frontends/wechat-app/pages/index/index.js) 两处修改：
 
@@ -1221,12 +1221,12 @@ const visitor = require('../../utils/visitor')
   }
 ```
 
-- [ ] **Step 5: 语法检查**
+- [x] **Step 5: 语法检查**
 
 Run: `node --check frontends/wechat-app/pages/index/index.js && node --check frontends/wechat-app/components/action-bar/action-bar.js`
 Expected: 无输出，退出码 0。
 
-- [ ] **Step 6: 微信开发者工具人工确认（用户执行）**
+- [x] **Step 6: 微信开发者工具人工确认（用户执行）**
 
 用微信开发者工具打开 `frontends/wechat-app/`：
 1. 编译无报错；分享按钮外观与改造前一致（透明背景、无按钮边框）
@@ -1235,7 +1235,7 @@ Expected: 无输出，退出码 0。
 
 **等待用户确认后再进入 Step 7。**
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add frontends/wechat-app/components/action-bar frontends/wechat-app/pages/index/index.js
@@ -1255,7 +1255,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - Consumes: `entryInfo.getEntryInfo()` / `classifyEntry`（Task 5）、`reporter.reportShareClick`（Task 5）、`shareIdUtil.parseShareId`（已存在）、`GET /api/video/info`（Task 4）、`GET /api/video/recommend` 的 `shareId` 参数（Task 3）
 - Produces: 卡片进入完整流程（先身份 → 再卡片 → 再推荐列表）；主动打开行为不变
 
-- [ ] **Step 1: onLoad 增加入口识别分支**
+- [x] **Step 1: onLoad 增加入口识别分支**
 
 [index.js](frontends/wechat-app/pages/index/index.js) 的 `onLoad` 方法整段替换为：
 
@@ -1292,7 +1292,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
   },
 ```
 
-- [ ] **Step 2: onLoginReady 扩展卡片流程触发**
+- [x] **Step 2: onLoginReady 扩展卡片流程触发**
 
 [index.js](frontends/wechat-app/pages/index/index.js) 的 `onLoginReady` 方法整段替换为：
 
@@ -1315,7 +1315,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
   },
 ```
 
-- [ ] **Step 3: buildRecommendUrl 附加 shareId**
+- [x] **Step 3: buildRecommendUrl 附加 shareId**
 
 [index.js](frontends/wechat-app/pages/index/index.js) 的 `buildRecommendUrl` 方法整段替换为：
 
@@ -1341,7 +1341,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
   },
 ```
 
-- [ ] **Step 4: loadVideos 支持卡片首次追加分支**
+- [x] **Step 4: loadVideos 支持卡片首次追加分支**
 
 [index.js](frontends/wechat-app/pages/index/index.js) 的 `loadVideos` 方法中两段替换：
 
@@ -1374,7 +1374,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
       }
 ```
 
-- [ ] **Step 5: 新增 runCardEntryFlow 方法**
+- [x] **Step 5: 新增 runCardEntryFlow 方法**
 
 [index.js](frontends/wechat-app/pages/index/index.js) 类末尾（`onShareAppMessage` 方法之后、`})` 之前）追加：
 
@@ -1446,12 +1446,12 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
   }
 ```
 
-- [ ] **Step 6: 语法检查**
+- [x] **Step 6: 语法检查**
 
 Run: `node --check frontends/wechat-app/pages/index/index.js`
 Expected: 无输出，退出码 0。
 
-- [ ] **Step 7: 微信开发者工具人工确认（用户执行）**
+- [x] **Step 7: 微信开发者工具人工确认（用户执行）**
 
 用微信开发者工具打开 `frontends/wechat-app/`，在「编译模式」添加自定义启动参数 `pages/index/index?share_id=<真实分享生成的 share_id>`（可先在 Task 6 验证时记下一个）逐项确认：
 
@@ -1464,7 +1464,7 @@ Expected: 无输出，退出码 0。
 
 **等待用户确认后再进入 Step 8。**
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add frontends/wechat-app/pages/index/index.js
@@ -1484,7 +1484,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - Consumes: Task 1~7 全部产出
 - Produces: design.md 与实现一致（4 个同步点，见下）
 
-- [ ] **Step 1: 「数据库设计」章节新增两表**
+- [x] **Step 1: 「数据库设计」章节新增两表**
 
 在 [design.md](docs/design.md) 的 `### 视频行为日志表 t_video_action_log` 小节之后、`---` 分隔线之前插入：
 
@@ -1524,7 +1524,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 索引：`idx_click_share_id (share_id)`、`idx_click_video_time (video_id, created_at)`
 ```
 
-- [ ] **Step 2: 「三、视频推荐服务」章节更新 recommend 参数 + 新增 info 接口**
+- [x] **Step 2: 「三、视频推荐服务」章节更新 recommend 参数 + 新增 info 接口**
 
 在 [design.md](docs/design.md) 的 `#### 9. 获取推荐视频列表（核心接口）` 的参数列表（`- size` 行之后）插入：
 
@@ -1566,7 +1566,7 @@ GET /api/video/info?videoId=1
 - 复用步骤②补全查询（`selectByIdsIn` 单元素列表），供分享卡片进入时获取卡片视频
 ```
 
-- [ ] **Step 3: 「四、日志服务」章节新增两个端点**
+- [x] **Step 3: 「四、日志服务」章节新增两个端点**
 
 在 [design.md](docs/design.md) 的 `#### 11. 上报行为日志` 小节之后追加：
 
@@ -1615,7 +1615,7 @@ POST /api/log/share-click
 - `shareId` 为空 → 忽略不入库；`@Async` 异步写入；IP 解析同 action 端点
 ```
 
-- [ ] **Step 4: 「微信小程序前端设计」章节更新**
+- [x] **Step 4: 「微信小程序前端设计」章节更新**
 
 [design.md](docs/design.md) 四处插入：
 
@@ -1668,7 +1668,7 @@ function report(userId, videoId, action) {
 | 点击分享卡片进入 | 首页 onLoad 识别入口（query 含 share_id）→ 登录状态机就绪后：parseShareId 严格校验 → `reporter.reportShareClick(...)` → `GET /api/video/info?videoId=` 卡片视频置首（失败忽略）→ `GET /api/video/recommend?shareId=` 列表追加其后 |
 ```
 
-- [ ] **Step 5: 「核心数据流」章节新增分享/卡片点击数据流**
+- [x] **Step 5: 「核心数据流」章节新增分享/卡片点击数据流**
 
 在 [design.md](docs/design.md) 的 `7. 热门候选池` 小节之后追加：
 
@@ -1689,7 +1689,7 @@ function report(userId, videoId, action) {
      → 卡片视频再次分享与正常分享逻辑一致（当前点击者身份 + 卡片视频ID 生成新 share_id）
 ```
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add docs/design.md
@@ -1704,12 +1704,12 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 
 **Files:** 无新改动（仅合并 Task 1~8 提交）
 
-- [ ] **Step 1: 确认未推送**
+- [x] **Step 1: 确认未推送**
 
 Run: `git status -sb`
 Expected: `main...origin/main [ahead N]`（仅本地领先，无推送发生）。若已推送，停止并征询用户。
 
-- [ ] **Step 2: 合并本任务全部提交为一个**
+- [x] **Step 2: 合并本任务全部提交为一个**
 
 ```bash
 git reset --soft $(cat /tmp/share-card-base)
@@ -1718,7 +1718,7 @@ git commit -m "feat: 小程序分享与点击卡片进入完整链路（分享/�
 Co-Authored-By: Claude <noreply@anthropic.com>"
 ```
 
-- [ ] **Step 3: 复核最终状态**
+- [x] **Step 3: 复核最终状态**
 
 Run: `git log --oneline -2 && git status -sb`
 Expected: 顶部为本任务单个 feat 提交；工作区干净（临时验证脚本在 /tmp，不入库）。

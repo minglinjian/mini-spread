@@ -31,41 +31,44 @@
   bottom: 0;
   left: 0;
   right: 0;
-  height: 280rpx;
+  height: 300rpx;
   background: linear-gradient(to top, rgba(0, 0, 0, 0.6) 0%, rgba(0, 0, 0, 0) 100%);
   z-index: 16;
 }
 
 /* 底部信息区
-   底部留出进度条(48rpx 热区) + 时间文本的高度，避免重叠 */
+   底部留出进度条热区（48rpx，距屏底 36rpx）的高度，避免重叠；
+   标题底边与分享图标底边对齐（108rpx + 安全区，在 72rpx 基础上上移 50%） */
 .bottom-info {
   position: absolute;
   bottom: 0;
   left: 0;
-  right: 160rpx;  /* 给右侧操作栏留空间 */
-  padding: 0 30rpx calc(100rpx + env(safe-area-inset-bottom));
+  right: 90rpx;  /* 给右侧分享按钮留空间（图标 56rpx 宽、距右 15rpx） */
+  padding: 0 30rpx calc(108rpx + env(safe-area-inset-bottom));
   z-index: 20;
 }
 
-/* 视频标题（抖音式: 白色加粗，最多两行超出省略） */
+/* 视频标题（抖音式: 白色加粗，单行超出省略）
+   单行截断: 标题块高度恒定，分享图标底边与标题底边（108rpx）才能始终对齐；
+   若放开为 2 行，标题块中心上移 23rpx，固定定位的分享按钮会显得偏低 */
 .video-title {
   color: #ffffff;
-  font-size: 30rpx;
-  font-weight: 500;
-  line-height: 1.4;
+  font-size: 32rpx;
+  font-weight: 600;
+  line-height: 1.45;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 1;
   overflow: hidden;
   text-shadow: 0 2rpx 4rpx rgba(0, 0, 0, 0.4);
 }
 
-/* 进度条容器（抖音式: 左右留边距、贴底；独立于标题容器） */
+/* 进度条容器（抖音式: 左右留边距；距屏底 36rpx 上移，独立于标题容器） */
 .progress-wrap {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: env(safe-area-inset-bottom);
+  bottom: calc(36rpx + env(safe-area-inset-bottom));
   padding: 0 32rpx;
   z-index: 20;
 }
@@ -119,19 +122,18 @@
   opacity: 1;
 }
 
-/* 时间文本（暂停或拖拽时显示，抖音式） */
-.progress-time {
+/* 拖拽时间（抖音式: 拖拽进度条时屏幕中央大字显示 xx/xx，松手隐藏） */
+.drag-time {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   color: #ffffff;
-  font-size: 20rpx;
-  text-shadow: 0 1rpx 2rpx rgba(0, 0, 0, 0.5);
-  margin-top: 10rpx;
-}
-
-.progress-fill {
-  height: 100%;
-  background-color: #ffffff;
-  border-radius: 2rpx;
-  transition: width 0.3s linear;
+  font-size: 56rpx;
+  font-weight: 600;
+  white-space: nowrap;
+  text-shadow: 0 2rpx 8rpx rgba(0, 0, 0, 0.5);
+  z-index: 21;
 }
 
 /* 播放图标（暂停时显示在中间） */

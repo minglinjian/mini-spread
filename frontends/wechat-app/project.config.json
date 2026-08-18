@@ -32,7 +32,12 @@
   "condition": {},
   "simulatorPluginLibVersion": {},
   "packOptions": {
-    "ignore": [],
+    "ignore": [
+      {
+        "type": "file",
+        "value": "assets/icons/share.svg"
+      }
+    ],
     "include": []
   },
   "editorSetting": {}

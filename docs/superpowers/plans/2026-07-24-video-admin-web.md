@@ -1,6 +1,6 @@
 # 视频管理后台 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add JWT authentication, paginated video list with search, publish endpoint to video-admin-service backend; build a React+TypeScript management SPA (video-admin-web) with login, list/search, edit, publish/unpublish, and upload.
 
@@ -25,14 +25,14 @@
 **Files:**
 - Move: `frontend/` → `wechat-app/`
 
-- [ ] **Step 1: Rename directory**
+- [x] **Step 1: Rename directory**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread
 mv frontend wechat-app
 ```
 
-- [ ] **Step 2: Verify the rename**
+- [x] **Step 2: Verify the rename**
 
 ```bash
 ls -d /Users/jch/workspace/project/learning/mini-spread/wechat-app
@@ -44,7 +44,7 @@ ls -d /Users/jch/workspace/project/learning/mini-spread/wechat-app
 **Files:**
 - Modify: `backend/video-admin-service/pom.xml`
 
-- [ ] **Step 1: Add jjwt dependencies after the lombok dependency**
+- [x] **Step 1: Add jjwt dependencies after the lombok dependency**
 
 Read the current pom.xml. Find the `</dependencies>` closing tag. Insert the three jjwt dependencies before it:
 
@@ -69,7 +69,7 @@ Read the current pom.xml. Find the `</dependencies>` closing tag. Insert the thr
         </dependency>
 ```
 
-- [ ] **Step 2: Verify Maven compiles**
+- [x] **Step 2: Verify Maven compiles**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service
@@ -82,7 +82,7 @@ mvn compile -q
 **Files:**
 - Modify: `backend/video-admin-service/src/main/resources/application.yml`
 
-- [ ] **Step 1: Append admin configuration at the end of application.yml**
+- [x] **Step 1: Append admin configuration at the end of application.yml**
 
 Append the following to the file:
 
@@ -97,7 +97,7 @@ admin:
     expiration: 86400000  # 24小时
 ```
 
-- [ ] **Step 2: Verify the file is valid YAML**
+- [x] **Step 2: Verify the file is valid YAML**
 
 ```bash
 cat /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service/src/main/resources/application.yml
@@ -111,7 +111,7 @@ cat /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-servic
 **Interfaces:**
 - Produces: `JwtUtil.generateToken(String username)` → String, `JwtUtil.validateToken(String token)` → boolean, `JwtUtil.getUsernameFromToken(String token)` → String
 
-- [ ] **Step 1: Create JwtUtil class**
+- [x] **Step 1: Create JwtUtil class**
 
 Create the file with the following content:
 
@@ -200,7 +200,7 @@ public class JwtUtil {
 }
 ```
 
-- [ ] **Step 2: Compile to verify**
+- [x] **Step 2: Compile to verify**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service
@@ -217,7 +217,7 @@ mvn compile -q
 - Consumes: `JwtUtil.validateToken(String)` → boolean, `JwtUtil.getUsernameFromToken(String)` → String
 - Produces: Spring `HandlerInterceptor` — intercepts `/api/admin/**`, validates token, sets `username` request attribute
 
-- [ ] **Step 1: Create JwtAuthInterceptor class**
+- [x] **Step 1: Create JwtAuthInterceptor class**
 
 Create the file:
 
@@ -285,7 +285,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
 }
 ```
 
-- [ ] **Step 2: Compile to verify**
+- [x] **Step 2: Compile to verify**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service
@@ -301,7 +301,7 @@ mvn compile -q
 **Interfaces:**
 - Consumes: `JwtAuthInterceptor` (autowired)
 
-- [ ] **Step 1: Add JwtAuthInterceptor field and register it**
+- [x] **Step 1: Add JwtAuthInterceptor field and register it**
 
 Add `JwtAuthInterceptor` as a final field (using `@RequiredArgsConstructor`), and override `addInterceptors` to register it for `/api/admin/**` paths, excluding `/api/admin/login`.
 
@@ -371,7 +371,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
 }
 ```
 
-- [ ] **Step 2: Compile to verify**
+- [x] **Step 2: Compile to verify**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service
@@ -388,7 +388,7 @@ mvn compile -q
 **Interfaces:**
 - Produces: `AdminLoginRequest` (username, password fields), `AdminLoginResponse` (token field)
 
-- [ ] **Step 1: Create AdminLoginRequest.java**
+- [x] **Step 1: Create AdminLoginRequest.java**
 
 ```java
 package com.minispread.admin.dto;
@@ -405,7 +405,7 @@ public class AdminLoginRequest {
 }
 ```
 
-- [ ] **Step 2: Create AdminLoginResponse.java**
+- [x] **Step 2: Create AdminLoginResponse.java**
 
 ```java
 package com.minispread.admin.dto;
@@ -423,7 +423,7 @@ public class AdminLoginResponse {
 }
 ```
 
-- [ ] **Step 3: Compile to verify**
+- [x] **Step 3: Compile to verify**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service
@@ -440,7 +440,7 @@ mvn compile -q
 - Consumes: `JwtUtil.generateToken(String)` → String
 - Produces: `POST /api/admin/login` — accepts `AdminLoginRequest`, returns `{ code, data: { token } }`
 
-- [ ] **Step 1: Create AuthController**
+- [x] **Step 1: Create AuthController**
 
 ```java
 package com.minispread.admin.controller;
@@ -500,7 +500,7 @@ public class AuthController {
 }
 ```
 
-- [ ] **Step 2: Compile to verify**
+- [x] **Step 2: Compile to verify**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service
@@ -516,7 +516,7 @@ mvn compile -q
 **Interfaces:**
 - Produces: `selectPageWithSearch(String keyword, long offset, long size)` → `List<Video>`, `countWithSearch(String keyword)` → `long`
 
-- [ ] **Step 1: Replace VideoMapper.java**
+- [x] **Step 1: Replace VideoMapper.java**
 
 Replace the file with:
 
@@ -572,7 +572,7 @@ public interface VideoMapper extends BaseMapper<Video> {
 }
 ```
 
-- [ ] **Step 2: Compile to verify**
+- [x] **Step 2: Compile to verify**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service
@@ -589,7 +589,7 @@ mvn compile -q
 - Consumes: `VideoMapper.selectPageWithSearch`, `VideoMapper.countWithSearch`
 - Produces: `listVideos(int page, int size, String keyword)` → `Map<String,Object>`, `publish(Long id)` → void, `update(Long id, String title, MultipartFile coverFile)` → `Video`
 
-- [ ] **Step 1: Replace VideoAdminService.java**
+- [x] **Step 1: Replace VideoAdminService.java**
 
 Replace the file with:
 
@@ -637,7 +637,7 @@ public interface VideoAdminService {
 }
 ```
 
-- [ ] **Step 2: Compile to verify**
+- [x] **Step 2: Compile to verify**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service
@@ -654,7 +654,7 @@ mvn compile -q
 - Consumes: `VideoMapper.selectPageWithSearch`, `VideoMapper.countWithSearch`, `FileStorageService.saveCover`
 - Produces: implements `VideoAdminService`
 
-- [ ] **Step 1: Replace VideoAdminServiceImpl.java**
+- [x] **Step 1: Replace VideoAdminServiceImpl.java**
 
 Replace the file with:
 
@@ -814,7 +814,7 @@ public class VideoAdminServiceImpl implements VideoAdminService {
 }
 ```
 
-- [ ] **Step 2: Compile to verify**
+- [x] **Step 2: Compile to verify**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service
@@ -827,7 +827,7 @@ mvn compile -q
 **Files:**
 - Modify: `backend/video-admin-service/src/main/java/com/minispread/admin/entity/Video.java`
 
-- [ ] **Step 1: Add coverUrl and videoUrl transient fields to Video entity**
+- [x] **Step 1: Add coverUrl and videoUrl transient fields to Video entity**
 
 The service layer sets these fields after query. They are not persisted. We also need to add a setter-friendly way for the service to write the admin base URL. But actually since the service sets `v.setCoverUrl(...)` and `v.setVideoUrl(...)` directly, we just need to add the fields with `@TableField(exist = false)`.
 
@@ -926,7 +926,7 @@ public class Video {
 }
 ```
 
-- [ ] **Step 2: Compile to verify**
+- [x] **Step 2: Compile to verify**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service
@@ -939,7 +939,7 @@ mvn compile -q
 **Files:**
 - Modify: `backend/video-admin-service/src/main/java/com/minispread/admin/controller/VideoAdminController.java`
 
-- [ ] **Step 1: Replace VideoAdminController.java**
+- [x] **Step 1: Replace VideoAdminController.java**
 
 Replace the file with:
 
@@ -1059,7 +1059,7 @@ public class VideoAdminController {
 }
 ```
 
-- [ ] **Step 2: Compile to verify**
+- [x] **Step 2: Compile to verify**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service
@@ -1069,7 +1069,7 @@ mvn compile -q
 
 ### Task 14: Build backend and verify compilation
 
-- [ ] **Step 1: Full Maven compile**
+- [x] **Step 1: Full Maven compile**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/backend/video-admin-service
@@ -1077,7 +1077,7 @@ mvn compile
 # Expected: BUILD SUCCESS
 ```
 
-- [ ] **Step 2: Quick smoke — start the service and test login**
+- [x] **Step 2: Quick smoke — start the service and test login**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread
@@ -1100,14 +1100,14 @@ curl -s -X POST http://localhost:8082/api/admin/login \
 **Files:**
 - Create: `video-admin-web/` (entire Vite project scaffold)
 
-- [ ] **Step 1: Create the Vite project**
+- [x] **Step 1: Create the Vite project**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread
 npm create vite@latest video-admin-web -- --template react-ts
 ```
 
-- [ ] **Step 2: Verify scaffold**
+- [x] **Step 2: Verify scaffold**
 
 ```bash
 ls /Users/jch/workspace/project/learning/mini-spread/video-admin-web/
@@ -1119,14 +1119,14 @@ ls /Users/jch/workspace/project/learning/mini-spread/video-admin-web/
 **Files:**
 - Modify: `video-admin-web/package.json` (via npm install)
 
-- [ ] **Step 1: Install dependencies**
+- [x] **Step 1: Install dependencies**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/video-admin-web
 npm install antd axios react-router-dom dayjs @ant-design/icons
 ```
 
-- [ ] **Step 2: Verify installation**
+- [x] **Step 2: Verify installation**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/video-admin-web
@@ -1142,13 +1142,13 @@ ls node_modules/antd/package.json
 **Interfaces:**
 - Produces: `Video` interface, `VideoPageResponse` interface
 
-- [ ] **Step 1: Create the file**
+- [x] **Step 1: Create the file**
 
 ```bash
 mkdir -p /Users/jch/workspace/project/learning/mini-spread/video-admin-web/src/types
 ```
 
-- [ ] **Step 2: Write types/video.ts**
+- [x] **Step 2: Write types/video.ts**
 
 ```ts
 export interface Video {
@@ -1184,13 +1184,13 @@ export interface VideoPageResponse {
 **Interfaces:**
 - Produces: Axios instance with baseURL, request interceptor (adds Bearer token), response interceptor (handles 401)
 
-- [ ] **Step 1: Create the api directory**
+- [x] **Step 1: Create the api directory**
 
 ```bash
 mkdir -p /Users/jch/workspace/project/learning/mini-spread/video-admin-web/src/api
 ```
 
-- [ ] **Step 2: Write api/client.ts**
+- [x] **Step 2: Write api/client.ts**
 
 ```ts
 import axios from 'axios';
@@ -1250,7 +1250,7 @@ export default client;
 - Consumes: `client` from `./client`, `Video`, `VideoPageResponse` from `../types/video`
 - Produces: `login`, `listVideos`, `uploadVideo`, `updateVideo`, `offlineVideo`, `publishVideo`
 
-- [ ] **Step 1: Write api/video.ts**
+- [x] **Step 1: Write api/video.ts**
 
 ```ts
 import client from './client';
@@ -1333,13 +1333,13 @@ export async function publishVideo(id: number): Promise<void> {
 **Interfaces:**
 - Produces: `AuthProvider` component, `useAuth()` hook returning `{ token, isAuthenticated, login, logout }`
 
-- [ ] **Step 1: Create the context directory**
+- [x] **Step 1: Create the context directory**
 
 ```bash
 mkdir -p /Users/jch/workspace/project/learning/mini-spread/video-admin-web/src/context
 ```
 
-- [ ] **Step 2: Write AuthContext.tsx**
+- [x] **Step 2: Write AuthContext.tsx**
 
 ```tsx
 import { createContext, useContext, useState, useCallback, type ReactNode } from 'react';
@@ -1399,13 +1399,13 @@ export function useAuth(): AuthState {
 - Consumes: `useAuth()` from `../context/AuthContext`
 - Produces: Route guard — renders `<Outlet />` if authenticated, `<Navigate to="/login" />` otherwise
 
-- [ ] **Step 1: Create the components directory**
+- [x] **Step 1: Create the components directory**
 
 ```bash
 mkdir -p /Users/jch/workspace/project/learning/mini-spread/video-admin-web/src/components
 ```
 
-- [ ] **Step 2: Write AuthGuard.tsx**
+- [x] **Step 2: Write AuthGuard.tsx**
 
 ```tsx
 import { Navigate, Outlet } from 'react-router-dom';
@@ -1431,7 +1431,7 @@ export default function AuthGuard() {
 - Consumes: `useAuth()` from `../context/AuthContext`, `useNavigate`, `useLocation` from react-router-dom
 - Produces: Ant Design Layout with sidebar navigation + header + `<Outlet />`
 
-- [ ] **Step 1: Write AppLayout.tsx**
+- [x] **Step 1: Write AppLayout.tsx**
 
 ```tsx
 import { useState } from 'react';
@@ -1546,13 +1546,13 @@ export default function AppLayout() {
 **Files:**
 - Create: `video-admin-web/src/pages/login/LoginPage.tsx`
 
-- [ ] **Step 1: Create the directories**
+- [x] **Step 1: Create the directories**
 
 ```bash
 mkdir -p /Users/jch/workspace/project/learning/mini-spread/video-admin-web/src/pages/login
 ```
 
-- [ ] **Step 2: Write LoginPage.tsx**
+- [x] **Step 2: Write LoginPage.tsx**
 
 ```tsx
 import { useState } from 'react';
@@ -1653,13 +1653,13 @@ export default function LoginPage() {
 - Consumes: `updateVideo` from `../../api/video`, `Video` from `../../types/video`
 - Produces: Modal component with `open`, `video`, `onClose`, `onSuccess` props
 
-- [ ] **Step 1: Create the directories**
+- [x] **Step 1: Create the directories**
 
 ```bash
 mkdir -p /Users/jch/workspace/project/learning/mini-spread/video-admin-web/src/pages/videos
 ```
 
-- [ ] **Step 2: Write EditVideoModal.tsx**
+- [x] **Step 2: Write EditVideoModal.tsx**
 
 ```tsx
 import { useState, useEffect } from 'react';
@@ -1790,7 +1790,7 @@ export default function EditVideoModal({ open, video, onClose, onSuccess }: Prop
 - Consumes: `listVideos`, `offlineVideo`, `publishVideo` from `../../api/video`, `EditVideoModal`, `Video` type
 - Produces: Full video management page with table, search, pagination, edit modal
 
-- [ ] **Step 1: Write VideoListPage.tsx**
+- [x] **Step 1: Write VideoListPage.tsx**
 
 ```tsx
 import { useState, useEffect, useCallback } from 'react';
@@ -2004,13 +2004,13 @@ export default function VideoListPage() {
 **Files:**
 - Create: `video-admin-web/src/pages/upload/UploadPage.tsx`
 
-- [ ] **Step 1: Create the directories**
+- [x] **Step 1: Create the directories**
 
 ```bash
 mkdir -p /Users/jch/workspace/project/learning/mini-spread/video-admin-web/src/pages/upload
 ```
 
-- [ ] **Step 2: Write UploadPage.tsx**
+- [x] **Step 2: Write UploadPage.tsx**
 
 ```tsx
 import { useState } from 'react';
@@ -2144,7 +2144,7 @@ export default function UploadPage() {
 - Modify: `video-admin-web/src/App.tsx`
 - Modify: `video-admin-web/src/main.tsx`
 
-- [ ] **Step 1: Write App.tsx**
+- [x] **Step 1: Write App.tsx**
 
 Replace the file with:
 
@@ -2181,7 +2181,7 @@ export default function App() {
 }
 ```
 
-- [ ] **Step 2: Write main.tsx**
+- [x] **Step 2: Write main.tsx**
 
 Replace the file with:
 
@@ -2202,7 +2202,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 **Files:**
 - Modify: `video-admin-web/vite.config.ts`
 
-- [ ] **Step 1: Replace vite.config.ts**
+- [x] **Step 1: Replace vite.config.ts**
 
 ```ts
 import { defineConfig } from 'vite';
@@ -2228,14 +2228,14 @@ export default defineConfig({
 
 ### Task 29: Clean up Vite scaffold files
 
-- [ ] **Step 1: Remove default scaffold files that are no longer needed**
+- [x] **Step 1: Remove default scaffold files that are no longer needed**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/video-admin-web
 rm -f src/App.css src/index.css
 ```
 
-- [ ] **Step 2: Update index.html title**
+- [x] **Step 2: Update index.html title**
 
 Read `video-admin-web/index.html` and change the `<title>` to:
 
@@ -2245,7 +2245,7 @@ Read `video-admin-web/index.html` and change the `<title>` to:
 
 ### Task 30: TypeScript compile check
 
-- [ ] **Step 1: Run TypeScript type check**
+- [x] **Step 1: Run TypeScript type check**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/video-admin-web
@@ -2255,7 +2255,7 @@ npx tsc --noEmit
 
 ### Task 31: Vite build check
 
-- [ ] **Step 1: Run Vite build**
+- [x] **Step 1: Run Vite build**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/video-admin-web
@@ -2265,7 +2265,7 @@ npm run build
 
 ### Task 32: End-to-end verification
 
-- [ ] **Step 1: Start backend services**
+- [x] **Step 1: Start backend services**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread
@@ -2276,7 +2276,7 @@ mvn spring-boot:run -q &
 # Wait for startup (~15s)
 ```
 
-- [ ] **Step 2: Test login API**
+- [x] **Step 2: Test login API**
 
 ```bash
 curl -s -X POST http://localhost:8082/api/admin/login \
@@ -2285,7 +2285,7 @@ curl -s -X POST http://localhost:8082/api/admin/login \
 # Expected: {"code":200,"data":{"token":"eyJ..."}}
 ```
 
-- [ ] **Step 3: Test list API with auth**
+- [x] **Step 3: Test list API with auth**
 
 ```bash
 TOKEN=$(curl -s -X POST http://localhost:8082/api/admin/login \
@@ -2297,14 +2297,14 @@ curl -s http://localhost:8082/api/admin/video/list?page=1\&size=10 \
 # Expected: {"code":200,"data":{"records":[...],"total":...,"page":1,"size":10}}
 ```
 
-- [ ] **Step 4: Test unauthorized access**
+- [x] **Step 4: Test unauthorized access**
 
 ```bash
 curl -s http://localhost:8082/api/admin/video/list?page=1\&size=10
 # Expected: {"code":401,"message":"未登录或Token缺失"}
 ```
 
-- [ ] **Step 5: Start frontend dev server**
+- [x] **Step 5: Start frontend dev server**
 
 ```bash
 cd /Users/jch/workspace/project/learning/mini-spread/video-admin-web
@@ -2312,14 +2312,14 @@ npm run dev &
 sleep 3
 ```
 
-- [ ] **Step 6: Verify frontend serves**
+- [x] **Step 6: Verify frontend serves**
 
 ```bash
 curl -s http://localhost:5173 | head -20
 # Expected: HTML of the index page
 ```
 
-- [ ] **Step 7: Manual browser verification**
+- [x] **Step 7: Manual browser verification**
 
 Open `http://localhost:5173` in a browser:
 1. Should redirect to `/login`

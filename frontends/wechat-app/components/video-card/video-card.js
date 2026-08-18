@@ -79,7 +79,8 @@ Component({
           this.data._videoContext = wx.createVideoContext(
             'video-' + this.properties.video.id, this
           )
-          this.setData({ showError: false, errorMsg: '' })
+          // 重置错误与封面失败状态: 封面图重新尝试加载（瞬时网络失败可恢复）
+          this.setData({ showError: false, errorMsg: '', coverFailed: false })
           this.data._videoContext.play()
         })
       } else {
@@ -93,6 +94,7 @@ Component({
           progress: 0,
           showError: false,
           errorMsg: '',
+          coverFailed: false,
           isDragging: false
         })
         this._dragging = false

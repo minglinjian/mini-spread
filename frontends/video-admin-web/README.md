@@ -1,32 +1,14 @@
-# React + TypeScript + Vite
+# video-admin-web — 视频管理后台
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+mini-spread 学习项目的 PC Web 视频管理后台：视频 CRUD / 上下架、COS 预签名直传、批量上传（CSV 双模式）、JWT 登录。
 
-Currently, two official plugins are available:
+技术栈：React 19 + TypeScript + Vite 8 + Ant Design 6 + React Router 7 + Axios。
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+npm run dev      # http://localhost:5173，/api 代理到 localhost:8082
+npm run build    # tsc -b && vite build，产物 dist/ 由 Nginx 以 /admin/ 静态托管
+npm run lint     # oxlint
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+更多信息见仓库根目录 CLAUDE.md 与 docs/design.md。

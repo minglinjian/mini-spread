@@ -1,5 +1,7 @@
 # mini-spread 腾讯云 CVM + COS + CDN 重新设计
 
+- 状态：已实现（2026-08-18 归档标注）
+
 ## 概述
 
 将 mini-spread 从本地 Docker 开发环境迁移到腾讯云生产环境，核心变更：

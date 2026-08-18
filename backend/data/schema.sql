@@ -15,7 +15,7 @@ USE mini_spread;
 -- ============================================================
 CREATE TABLE IF NOT EXISTS t_user (
     id          BIGINT          NOT NULL AUTO_INCREMENT  COMMENT '用户ID',
-    open_id     VARCHAR(64)     NOT NULL                 COMMENT '微信openId，学习项目模拟生成',
+    open_id     VARCHAR(64)     NOT NULL                 COMMENT '微信openId（服务端 jscode2session 换取的真实 openId）',
     nick_name   VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '昵称',
     avatar_url  VARCHAR(512)    NOT NULL DEFAULT ''      COMMENT '头像URL',
     created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '注册时间',
@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS t_video_action_log (
     id          BIGINT          NOT NULL AUTO_INCREMENT  COMMENT '日志ID',
     user_id     BIGINT          NOT NULL                 COMMENT '用户ID',
     video_id    BIGINT          NOT NULL                 COMMENT '视频ID',
-    action      VARCHAR(32)     NOT NULL                 COMMENT '行为: exposure/play/share/click',
+    action      VARCHAR(32)     NOT NULL                 COMMENT '行为: exposure/play/click（share 已废弃，保留兼容历史数据）',
     visitor_id  VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '访客ID（BASE62随机串，长度可配）',
     ip          VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '客户端IP',
     created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '上报时间',

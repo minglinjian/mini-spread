@@ -28,7 +28,6 @@
     circular="{{false}}"
     current="{{currentIndex}}"
     bindchange="onSwiperChange"
-    bindtransition="onSwiperTransition"
   >
     <swiper-item wx:for="{{videos}}" wx:key="id" class="swiper-item">
       <!-- 视频播放器 + 封面 + 进度条 -->

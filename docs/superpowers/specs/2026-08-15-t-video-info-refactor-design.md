@@ -1,5 +1,7 @@
 # t_video → t_video_info 重构设计
 
+- 状态：已实现（2026-08-18 归档标注）
+
 ## 概述
 
 将视频主表从 `t_video` 重构为 `t_video_info`（新建表，旧表不动、后续手动删除），计数列拆分到独立统计表 `t_video_stat`，视频新增 cate（分类 id）/ keyword（关键词）/ tags（标签）三个元数据字段，上传默认 status=0（人工审核后手动发布）。

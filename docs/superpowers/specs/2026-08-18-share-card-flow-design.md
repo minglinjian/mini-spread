@@ -1,7 +1,7 @@
 # 小程序分享与点击卡片进入方案
 
 - 日期：2026-08-18
-- 状态：待用户审阅确认
+- 状态：已实现（2026-08-18 归档标注）
 - 范围：`backend/data/schema.sql`、`backend/log-service`、`backend/video-recommend-service`、`frontends/wechat-app`、`docs/design.md`
 - 前置：本方案建立在既有 share_id 编解码工具之上（`docs/superpowers/specs/2026-08-18-share-id-design.md`，`utils/shareId.js` 已实现），是分享链路的完整业务方案（分享入口、归因上报、卡片进入、入口场景区分）。
 

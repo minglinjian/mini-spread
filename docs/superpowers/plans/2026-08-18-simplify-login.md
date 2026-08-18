@@ -1,6 +1,6 @@
 # 小程序登录逻辑简化实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 将小程序 userId 获取状态机简化为「每次打开走一遍：缓存恢复 → 尝试获取 → visitorId 兜底 → 拦截 + 限次手动重试」，删除 30s 轮询与 onShow 补偿。
 
@@ -37,7 +37,7 @@
   - 页面回调（app 经 `_notifyPage` 调用，页面须实现）: `onLoginReady()`（解锁）、`onLoginBlocked()`（进入拦截）、`onLoginBlockedPermanently()`（永久拦截，按钮置灰）
   - `config.loginAttempts`（默认 2）、`config.manualRetryLimit`（默认 2）；`config.loginRetryCount` / `config.pollIntervalMs` 已删除
 
-- [ ] **Step 1: 重写 config.js**
+- [x] **Step 1: 重写 config.js**
 
 用以下内容整体替换 `frontends/wechat-app/config.js`：
 
@@ -72,7 +72,7 @@ module.exports = {
 }
 ```
 
-- [ ] **Step 2: 重写 app.js**
+- [x] **Step 2: 重写 app.js**
 
 用以下内容整体替换 `frontends/wechat-app/app.js`：
 
@@ -262,12 +262,12 @@ App({
 
 删除项对照（相对旧版）: `_pollTimer` / `_loginPromise` / `afterVisitorReady` / `quickLogin` / `ensurePolling` / `stopPolling` / `onHide` / `onShow` / `attemptLogin` 中的单飞与「已拿到 userId 不再发请求」守卫（新模型无并发入口）。
 
-- [ ] **Step 3: 语法检查**
+- [x] **Step 3: 语法检查**
 
 Run: `cd frontends/wechat-app && node --check config.js && node --check app.js`
 Expected: 无输出（通过）
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add frontends/wechat-app/config.js frontends/wechat-app/app.js
@@ -287,7 +287,7 @@ git commit -m "feat: 简化登录状态机（app.js 统一链路 + 配置调整�
 - Consumes（Task 1 产出）: `getApp().retryLogin()`、`globalData.loginBlocked` / `globalData.blockedPermanently`、回调 `onLoginReady` / `onLoginBlocked` / `onLoginBlockedPermanently`
 - Produces: 拦截视图完整交互（提示文字 + 「再试一次」按钮，超限置灰）
 
-- [ ] **Step 1: index.js 修改**
+- [x] **Step 1: index.js 修改**
 
 4 处编辑：
 
@@ -368,7 +368,7 @@ git commit -m "feat: 简化登录状态机（app.js 统一链路 + 配置调整�
 - `// 过期响应：期间发生过登录补偿重载等更新请求，直接丢弃`
   → `// 过期响应：期间发生过拦截解锁后的补偿重载等更新请求，直接丢弃`
 
-- [ ] **Step 2: index.wxml 修改**
+- [x] **Step 2: index.wxml 修改**
 
 拦截视图（第 12-16 行）替换为：
 
@@ -380,7 +380,7 @@ git commit -m "feat: 简化登录状态机（app.js 统一链路 + 配置调整�
   </view>
 ```
 
-- [ ] **Step 3: index.wxss 修改**
+- [x] **Step 3: index.wxss 修改**
 
 `.retry-login-btn` 注释改为「再试一次按钮（无身份拦截态）」，并在其后追加禁用态样式（自定义 class 会覆盖微信原生 disabled 样式，需显式置灰以保证永久拦截态可见区分）：
 
@@ -393,7 +393,7 @@ git commit -m "feat: 简化登录状态机（app.js 统一链路 + 配置调整�
 }
 ```
 
-- [ ] **Step 4: 语法检查 + 全端文案检查**
+- [x] **Step 4: 语法检查 + 全端文案检查**
 
 Run:
 ```bash
@@ -402,7 +402,7 @@ grep -rn "登录" frontends/wechat-app --include="*.wxml" | grep -v "<!--"
 ```
 Expected: `node --check` 无输出；第二条 grep 无输出（wxml 可见文案中已无「登录」，注释行除外）
 
-- [ ] **Step 5: 手动场景验证（微信开发者工具，需用户配合）**
+- [x] **Step 5: 手动场景验证（微信开发者工具，需用户配合）**
 
 按 spec 第 6 节 10 个场景逐项验证：
 1. 有缓存 userId：打开 → 直接恢复进 feed，无登录请求发出
@@ -416,7 +416,7 @@ Expected: `node --check` 无输出；第二条 grep 无输出（wxml 可见文�
 9. 永久拦截后杀掉小程序重开：→ 重新走完整流程（计数清零）
 10. 后台切前台：无登录请求（onShow 补偿已删）
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git add frontends/wechat-app/pages/index/
@@ -433,7 +433,7 @@ git commit -m "feat: 拦截视图支持限次重试与永久拦截（按钮置�
 **Interfaces:**
 - Consumes: Task 1/2 的最终行为（状态机、配置项、拦截 UI）
 
-- [ ] **Step 1: config.js 段替换**
+- [x] **Step 1: config.js 段替换**
 
 `docs/design.md` 中 `### config.js` 下的代码块（约 1106-1123 行）整体替换为：
 
@@ -458,7 +458,7 @@ module.exports = {
 }
 ```
 
-- [ ] **Step 2: app.js 状态机段替换**
+- [x] **Step 2: app.js 状态机段替换**
 
 `### app.js（启动 + 登录流程）` 下的代码块（约 1158-1187 行，从 `onLaunch (async):` 到结尾 ```）整体替换为：
 
@@ -492,13 +492,13 @@ userId 状态机（4 态）:
 （无 onShow 补偿、无轮询；onHide/onShow 钩子已删除）
 ```
 
-- [ ] **Step 3: 页面表 pages/index 行替换**
+- [x] **Step 3: 页面表 pages/index 行替换**
 
 | 旧 | 新 |
 |---|---|
 | `pages/index` \| swiper 纵向视频流，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId（加载更多自然带上）；userId 与 visitorId 皆无时展示"重新登录"拦截视图（app 通知进入/解锁） | `pages/index` \| swiper 纵向视频流，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId（加载更多自然带上）；userId 与 visitorId 皆无时展示"请求异常，请稍后重试"拦截视图（"再试一次"按钮，手动重试超限后按钮置灰；app 通知进入/解锁） |
 
-- [ ] **Step 4: 核心数据流第 1 段替换**
+- [x] **Step 4: 核心数据流第 1 段替换**
 
 「## 核心数据流」中第 1 段（约 1222-1229 行）整体替换为：
 
@@ -515,7 +515,7 @@ userId 状态机（4 态）:
        超限 → 本次打开永久拦截（按钮置灰），下次打开重新走流程
 ```
 
-- [ ] **Step 5: 残留检查**
+- [x] **Step 5: 残留检查**
 
 Run:
 ```bash
@@ -523,7 +523,7 @@ grep -n "pollIntervalMs\|loginRetryCount\|重新登录\|30s 轮询\|onShow 补�
 ```
 Expected: 无输出（`refreshFeatures` 等无关字样不受影响）
 
-- [ ] **Step 6: 提交 + 合并本任务提交**
+- [x] **Step 6: 提交 + 合并本任务提交**
 
 ```bash
 git add docs/design.md
@@ -540,6 +540,6 @@ git commit -m "feat: 简化小程序登录逻辑（状态机统一链路 + 拦�
 
 ## 完成标准
 
-- [ ] spec 第 6 节 10 个手动场景全部通过（Task 2 Step 5）
-- [ ] `node --check` 三个 JS 文件通过；wxml/design.md 文案残留检查无输出
-- [ ] 任务提交已合并为单条 commit（`feat: 简化小程序登录逻辑（状态机统一链路 + 拦截 UI + 文档）`）
+- [x] spec 第 6 节 10 个手动场景全部通过（Task 2 Step 5）
+- [x] `node --check` 三个 JS 文件通过；wxml/design.md 文案残留检查无输出
+- [x] 任务提交已合并为单条 commit（`feat: 简化小程序登录逻辑（状态机统一链路 + 拦截 UI + 文档）`）

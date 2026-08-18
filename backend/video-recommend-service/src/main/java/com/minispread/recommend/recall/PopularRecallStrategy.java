@@ -20,7 +20,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class PopularRecallStrategy implements RecallStrategy {
 
-    public static final String NAME = "popular";
+    private static final String NAME = "popular";
     private static final String POPULAR_KEY = "video:popular";
 
     private final StringRedisTemplate redisTemplate;

@@ -1,7 +1,7 @@
 # 小程序登录逻辑简化方案
 
 - 日期：2026-08-18
-- 状态：待用户审阅确认
+- 状态：已实现（2026-08-18 归档标注）
 - 范围：`frontends/wechat-app`（app.js / config.js / pages/index）+ `docs/design.md`；后端零改动
 
 ## 1. 背景与目标

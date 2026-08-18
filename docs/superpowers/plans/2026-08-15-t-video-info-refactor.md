@@ -1,6 +1,6 @@
 # t_video → t_video_info 重构 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 将视频主表从 `t_video` 迁移到新表 `t_video_info`，计数拆分到 `t_video_stat`，全链路（管理后台 + 三个服务）支持 cate/keyword/tags 字段，上传默认 status=0。
 
@@ -31,7 +31,7 @@
 **Interfaces:**
 - Produces: 表 `t_video_info`（11 字段）与 `t_video_stat`（6 字段），供 Task 2/3/4 的实体与 SQL 使用
 
-- [ ] **Step 1: 在 t_video 建表语句之后插入两张新表**
+- [x] **Step 1: 在 t_video 建表语句之后插入两张新表**
 
 在 `backend/data/schema.sql` 中 `t_video` 建表语句结束（原第 45 行 `) ENGINE=InnoDB ... COMMENT='视频表';`）之后，插入以下内容：
 
@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS t_video_stat (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='视频计数表';
 ```
 
-- [ ] **Step 2: 将 t_video 建表语句标注为废弃**
+- [x] **Step 2: 将 t_video 建表语句标注为废弃**
 
 把原第 27-28 行注释：
 
@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS t_video_stat (
 --    仅保留建表语句供旧环境兼容，新代码不再读写此表
 ```
 
-- [ ] **Step 3: 本地 MySQL 执行验证 DDL 幂等**
+- [x] **Step 3: 本地 MySQL 执行验证 DDL 幂等**
 
 Run:
 
@@ -97,12 +97,12 @@ docker exec -i $(docker ps -qf name=mysql) mysql -uroot -proot mini_spread < bac
 
 Expected: 无报错；再执行一次同样成功（幂等）。
 
-- [ ] **Step 4: 确认两张新表结构**
+- [x] **Step 4: 确认两张新表结构**
 
 Run: `docker exec -i $(docker ps -qf name=mysql) mysql -uroot -proot mini_spread -e "SHOW CREATE TABLE t_video_info\G SHOW CREATE TABLE t_video_stat\G"`
 Expected: 表结构与 Step 1 一致，`t_video` 仍在且未被改动。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add backend/data/schema.sql
@@ -125,7 +125,7 @@ git commit -m "feat: schema 新增 t_video_info 与 t_video_stat，t_video 标�
 - Consumes: Task 1 的表结构
 - Produces: `saveVideo(title, cate, keyword, tags, videoKey, coverKey)`、`update(id, title, cate, keyword, tags, coverFile)`、`listVideos(page, size, id, title, cate, status)`；`/api/admin/video/list` 新增 `cate` 参数；`/api/admin/video/save` 请求体含 cate/keyword/tags、入库 status=0 —— Task 5/6/7/8/9 前端按此对接
 
-- [ ] **Step 1: 替换实体 Video.java**
+- [x] **Step 1: 替换实体 Video.java**
 
 `entity/Video.java` 整体替换为：
 
@@ -220,7 +220,7 @@ public class Video {
 }
 ```
 
-- [ ] **Step 2: 替换 Mapper VideoMapper.java**
+- [x] **Step 2: 替换 Mapper VideoMapper.java**
 
 `mapper/VideoMapper.java` 整体替换为：
 
@@ -300,7 +300,7 @@ public interface VideoMapper extends BaseMapper<Video> {
 }
 ```
 
-- [ ] **Step 3: 替换 SaveVideoRequest.java**
+- [x] **Step 3: 替换 SaveVideoRequest.java**
 
 `dto/SaveVideoRequest.java` 整体替换为：
 
@@ -330,7 +330,7 @@ public class SaveVideoRequest {
 }
 ```
 
-- [ ] **Step 4: 替换服务接口 VideoAdminService.java**
+- [x] **Step 4: 替换服务接口 VideoAdminService.java**
 
 `service/VideoAdminService.java` 整体替换为：
 
@@ -408,7 +408,7 @@ public interface VideoAdminService {
 }
 ```
 
-- [ ] **Step 5: 替换服务实现 VideoAdminServiceImpl.java**
+- [x] **Step 5: 替换服务实现 VideoAdminServiceImpl.java**
 
 `service/impl/VideoAdminServiceImpl.java` 整体替换为（含原文件 4 个未变动的私有方法，可直接整文件覆盖）：
 
@@ -784,7 +784,7 @@ public class VideoAdminServiceImpl implements VideoAdminService {
 }
 ```
 
-- [ ] **Step 6: 替换 Controller VideoAdminController.java**
+- [x] **Step 6: 替换 Controller VideoAdminController.java**
 
 `controller/VideoAdminController.java` 整体替换为：
 
@@ -945,17 +945,17 @@ public class VideoAdminController {
 }
 ```
 
-- [ ] **Step 7: 编译验证**
+- [x] **Step 7: 编译验证**
 
 Run: `cd backend/video-admin-service && mvn -s settings.xml compile`
 Expected: BUILD SUCCESS，无编译错误。
 
-- [ ] **Step 8: 全库 grep 确认无 t_video 残留引用**
+- [x] **Step 8: 全库 grep 确认无 t_video 残留引用**
 
 Run: `grep -rn "t_video\b" backend/video-admin-service/src/main/java/ || echo "无残留"`
 Expected: 输出「无残留」（`t_video_action_log` 不出现在本服务，可忽略误报检查）。
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add backend/video-admin-service/src/main/java/com/minispread/admin/
@@ -975,7 +975,7 @@ git commit -m "feat: video-admin-service 迁移 t_video_info，支持 cate/keywo
 - Consumes: Task 1 的表结构
 - Produces: `selectByIdsIn(ids)` 返回含计数（JOIN 填充）的视频列表；VideoVO 响应字段与现状一致（含 4 个计数，不含 cate/keyword/tags）
 
-- [ ] **Step 1: 替换实体 Video.java**
+- [x] **Step 1: 替换实体 Video.java**
 
 `entity/Video.java` 整体替换为：
 
@@ -1029,7 +1029,7 @@ public class Video {
 }
 ```
 
-- [ ] **Step 2: 替换 Mapper VideoMapper.java**
+- [x] **Step 2: 替换 Mapper VideoMapper.java**
 
 `mapper/VideoMapper.java` 整体替换为：
 
@@ -1072,7 +1072,7 @@ public interface VideoMapper extends BaseMapper<Video> {
 }
 ```
 
-- [ ] **Step 3: 替换 VideoVO.java（仅 filePath → videoPath）**
+- [x] **Step 3: 替换 VideoVO.java（仅 filePath → videoPath）**
 
 `dto/VideoVO.java` 整体替换为：
 
@@ -1120,17 +1120,17 @@ public class VideoVO {
 }
 ```
 
-- [ ] **Step 4: 编译验证**
+- [x] **Step 4: 编译验证**
 
 Run: `cd backend/video-recommend-service && mvn -s settings.xml compile`
 Expected: BUILD SUCCESS。
 
-- [ ] **Step 5: 确认无残留引用**
+- [x] **Step 5: 确认无残留引用**
 
 Run: `grep -rn "t_video\b\|getFilePath" backend/video-recommend-service/src/main/java/ || echo "无残留"`
 Expected: 输出「无残留」。
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add backend/video-recommend-service/src/main/java/com/minispread/recommend/
@@ -1148,7 +1148,7 @@ git commit -m "feat: video-recommend-service 改读 t_video_info 并 JOIN t_vide
 - Consumes: Task 1 的表结构
 - Produces: `t_video_stat` 计数 upsert 写入；`video:popular` ZSet 按 `t_video_info LEFT JOIN t_video_stat` 重建（key 与 member 格式不变，Task 11 验证）
 
-- [ ] **Step 1: 替换 CountAggregateJob.java**
+- [x] **Step 1: 替换 CountAggregateJob.java**
 
 `schedule/CountAggregateJob.java` 整体替换为：
 
@@ -1278,12 +1278,12 @@ public class CountAggregateJob {
 }
 ```
 
-- [ ] **Step 2: 编译验证**
+- [x] **Step 2: 编译验证**
 
 Run: `cd backend/job-service && mvn -s settings.xml compile`
 Expected: BUILD SUCCESS。
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add backend/job-service/src/main/java/com/minispread/job/schedule/CountAggregateJob.java
@@ -1304,7 +1304,7 @@ git commit -m "feat: job-service 计数回写迁移 t_video_stat（upsert），�
 
 > 说明：三个函数的新参数均追加在尾部且可选，Task 6-9 逐页改造前现有调用点仍可编译。
 
-- [ ] **Step 1: 替换 types/video.ts**
+- [x] **Step 1: 替换 types/video.ts**
 
 `types/video.ts` 整体替换为：
 
@@ -1333,7 +1333,7 @@ export interface VideoPageResponse {
 }
 ```
 
-- [ ] **Step 2: 替换 api/video.ts**
+- [x] **Step 2: 替换 api/video.ts**
 
 `api/video.ts` 整体替换为：
 
@@ -1475,12 +1475,12 @@ export async function batchUpload(file: File): Promise<BatchUploadResult> {
 }
 ```
 
-- [ ] **Step 3: 构建验证**
+- [x] **Step 3: 构建验证**
 
 Run: `cd frontends/video-admin-web && npm run build`
 Expected: 构建成功（现有页面调用旧签名仍可编译，因新参数可选）。
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add frontends/video-admin-web/src/types/video.ts frontends/video-admin-web/src/api/video.ts
@@ -1497,7 +1497,7 @@ git commit -m "feat: 管理后台类型与 API 层支持 cate/keyword/tags"
 **Interfaces:**
 - Consumes: Task 5 的 `listVideos(page,size,id?,title?,status?,cate?)` 与 `Video` 类型
 
-- [ ] **Step 1: 替换 VideoListPage.tsx**
+- [x] **Step 1: 替换 VideoListPage.tsx**
 
 `pages/videos/VideoListPage.tsx` 整体替换为：
 
@@ -1818,12 +1818,12 @@ export default function VideoListPage() {
 }
 ```
 
-- [ ] **Step 2: 构建验证**
+- [x] **Step 2: 构建验证**
 
 Run: `cd frontends/video-admin-web && npm run build`
 Expected: 构建成功。
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add frontends/video-admin-web/src/pages/videos/VideoListPage.tsx
@@ -1840,7 +1840,7 @@ git commit -m "feat: 视频列表页增加分类过滤、新字段展示列，�
 **Interfaces:**
 - Consumes: Task 5 的 `updateVideo(id,title?,coverFile?,cate?,keyword?,tags?)` 与 `Video` 类型
 
-- [ ] **Step 1: 替换 EditVideoModal.tsx**
+- [x] **Step 1: 替换 EditVideoModal.tsx**
 
 `pages/videos/EditVideoModal.tsx` 整体替换为：
 
@@ -1987,12 +1987,12 @@ export default function EditVideoModal({ open, video, onClose, onSuccess }: Prop
 }
 ```
 
-- [ ] **Step 2: 构建验证**
+- [x] **Step 2: 构建验证**
 
 Run: `cd frontends/video-admin-web && npm run build`
 Expected: 构建成功。
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add frontends/video-admin-web/src/pages/videos/EditVideoModal.tsx
@@ -2009,7 +2009,7 @@ git commit -m "feat: 编辑弹窗支持分类/关键词/标签，改为表单全
 **Interfaces:**
 - Consumes: Task 5 的 `saveVideo(title,videoKey,coverKey,cate?,keyword?,tags?)`
 
-- [ ] **Step 1: 替换 UploadPage.tsx**
+- [x] **Step 1: 替换 UploadPage.tsx**
 
 `pages/upload/UploadPage.tsx` 整体替换为：
 
@@ -2180,12 +2180,12 @@ function getExtension(filename: string): string {
 }
 ```
 
-- [ ] **Step 2: 构建验证**
+- [x] **Step 2: 构建验证**
 
 Run: `cd frontends/video-admin-web && npm run build`
 Expected: 构建成功。
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add frontends/video-admin-web/src/pages/upload/UploadPage.tsx
@@ -2203,7 +2203,7 @@ git commit -m "feat: 单条上传支持分类/关键词/标签，上传后默认
 **Interfaces:**
 - Consumes: Task 5 的 `saveVideo` 签名；Task 2 的服务端 6 列解析契约
 
-- [ ] **Step 1: 替换 batchUtils.ts**
+- [x] **Step 1: 替换 batchUtils.ts**
 
 `pages/upload/batchUtils.ts` 整体替换为：
 
@@ -2321,7 +2321,7 @@ export function buildFileMap(files: FileList): Map<string, File> {
 }
 ```
 
-- [ ] **Step 2: 编辑 BatchUploadPage.tsx ①—previewColumns（模式 B 预览表）加 3 列**
+- [x] **Step 2: 编辑 BatchUploadPage.tsx ①—previewColumns（模式 B 预览表）加 3 列**
 
 在 `pages/upload/BatchUploadPage.tsx` 中找到 previewColumns 定义，把「标题」列对象：
 
@@ -2350,7 +2350,7 @@ export function buildFileMap(files: FileList): Map<string, File> {
   { title: '标签', dataIndex: 'tags', ellipsis: true },
 ```
 
-- [ ] **Step 3: 编辑 BatchUploadPage.tsx ②—localColumns（模式 A 执行表）加 3 列**
+- [x] **Step 3: 编辑 BatchUploadPage.tsx ②—localColumns（模式 A 执行表）加 3 列**
 
 找到 localColumns 中的「标题」列对象：
 
@@ -2367,7 +2367,7 @@ export function buildFileMap(files: FileList): Map<string, File> {
     { title: '标签', dataIndex: 'tags', ellipsis: true },
 ```
 
-- [ ] **Step 4: 编辑 BatchUploadPage.tsx ③—saveVideo 调用透传新字段**
+- [x] **Step 4: 编辑 BatchUploadPage.tsx ③—saveVideo 调用透传新字段**
 
 在 `handleLocalSubmit` 中找到：
 
@@ -2381,7 +2381,7 @@ export function buildFileMap(files: FileList): Map<string, File> {
         await saveVideo(row.title, data.videoKey, data.coverKey, row.cate, row.keyword, row.tags);
 ```
 
-- [ ] **Step 5: 编辑 BatchUploadPage.tsx ④—模式 A Alert 文案（CSV 6 列）**
+- [x] **Step 5: 编辑 BatchUploadPage.tsx ④—模式 A Alert 文案（CSV 6 列）**
 
 找到：
 
@@ -2397,7 +2397,7 @@ export function buildFileMap(files: FileList): Map<string, File> {
                     description="CSV 格式：标题,分类,关键词,标签,封面相对路径,视频相对路径。例：养生视频,food,养生,食疗,covers/001.jpg,videos/001.mp4。仅 Chrome/Edge 支持文件夹选择。"
 ```
 
-- [ ] **Step 6: 编辑 BatchUploadPage.tsx ⑤—模式 B Alert 文案（CSV 6 列）**
+- [x] **Step 6: 编辑 BatchUploadPage.tsx ⑤—模式 B Alert 文案（CSV 6 列）**
 
 找到：
 
@@ -2413,7 +2413,7 @@ export function buildFileMap(files: FileList): Map<string, File> {
                     description="CSV 格式：标题,分类,关键词,标签,封面URL,视频URL。例：养生视频,food,养生,食疗,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4"
 ```
 
-- [ ] **Step 7: 编辑 BatchUploadPage.tsx ⑥—模式 A 完成提示补充未上架说明**
+- [x] **Step 7: 编辑 BatchUploadPage.tsx ⑥—模式 A 完成提示补充未上架说明**
 
 找到：
 
@@ -2427,12 +2427,12 @@ export function buildFileMap(files: FileList): Map<string, File> {
     message.info(`完成：成功 ${success} 条，失败 ${failed} 条（新上传视频均为未上架状态）`);
 ```
 
-- [ ] **Step 8: 构建验证**
+- [x] **Step 8: 构建验证**
 
 Run: `cd frontends/video-admin-web && npm run build`
 Expected: 构建成功。
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add frontends/video-admin-web/src/pages/upload/batchUtils.ts frontends/video-admin-web/src/pages/upload/BatchUploadPage.tsx
@@ -2450,14 +2450,14 @@ git commit -m "feat: 批量上传 CSV 扩为 6 列（分类/关键词/标签）�
 **Interfaces:**
 - 无代码依赖；与 Task 1-9 的实现保持描述一致
 
-- [ ] **Step 1: design.md 架构图 job-service 描述（L81）**
+- [x] **Step 1: design.md 架构图 job-service 描述（L81）**
 
 ```diff
 -                       ──► 更新 t_video 计数
 +                       ──► 更新 t_video_stat 计数
 ```
 
-- [ ] **Step 2: design.md 服务职责表（L92、L95）**
+- [x] **Step 2: design.md 服务职责表（L92、L95）**
 
 ```diff
 -| **视频管理服务** | 8082 | 上传、下架、发布、修改、分页列表搜索、JWT 登录认证 | `t_video` |
@@ -2469,7 +2469,7 @@ git commit -m "feat: 批量上传 CSV 扩为 6 列（分类/关键词/标签）�
 +| **定时任务服务** | 8085 | 定时聚合 t_video_action_log → upsert t_video_stat 计数 → 写 Redis 热门 ZSet | `t_video_stat` |
 ```
 
-- [ ] **Step 3: design.md 批量上传 CSV 示例（L296、L307）**
+- [x] **Step 3: design.md 批量上传 CSV 示例（L296、L307）**
 
 ```diff
 -CSV: 标题,covers/001.jpg,videos/001.mp4
@@ -2481,7 +2481,7 @@ git commit -m "feat: 批量上传 CSV 扩为 6 列（分类/关键词/标签）�
 +CSV: 标题,分类,关键词,标签,https://xx.com/covers/001.jpg,https://xx.com/videos/001.mp4
 ```
 
-- [ ] **Step 4: design.md 视频表节整体替换（L324-339）**
+- [x] **Step 4: design.md 视频表节整体替换（L324-339）**
 
 把 `### 视频表 \`t_video\` — 视频管理服务管理` 标题及原字段表整节替换为：
 
@@ -2518,7 +2518,7 @@ git commit -m "feat: 批量上传 CSV 扩为 6 列（分类/关键词/标签）�
 > 旧 `t_video` 表已废弃（迁移至 t_video_info + t_video_stat，待手动删除），数据不迁移。
 ```
 
-- [ ] **Step 5: design.md save 接口请求体与逻辑（L485、L488）**
+- [x] **Step 5: design.md save 接口请求体与逻辑（L485、L488）**
 
 ```diff
 -请求: { "title": "...", "videoKey": "videos/uuid.mp4", "coverKey": "covers/uuid.jpg" }
@@ -2530,7 +2530,7 @@ git commit -m "feat: 批量上传 CSV 扩为 6 列（分类/关键词/标签）�
 +逻辑：前端直传 COS 成功后调用，写入 `t_video_info`，status 默认 0（未上架，人工审核后手动发布）。cate/keyword/tags 可选，不传入库空串。
 ```
 
-- [ ] **Step 6: design.md list 接口参数（L494-503）**
+- [x] **Step 6: design.md list 接口参数（L494-503）**
 
 ```diff
    id     - 视频 ID 精确匹配（可选）
@@ -2540,7 +2540,7 @@ git commit -m "feat: 批量上传 CSV 扩为 6 列（分类/关键词/标签）�
 +  status - 状态过滤：不传=全部, 0=未上架, 1=已发布（可选）
 ```
 
-- [ ] **Step 7: design.md list 响应示例（L510-527 records 对象）**
+- [x] **Step 7: design.md list 响应示例（L510-527 records 对象）**
 
 ```diff
 -        "id": 1, "title": "视频标题",
@@ -2560,7 +2560,7 @@ git commit -m "feat: 批量上传 CSV 扩为 6 列（分类/关键词/标签）�
 +        "duration": 30,
 ```
 
-- [ ] **Step 8: design.md update 接口块整体替换（L532-544）**
+- [x] **Step 8: design.md update 接口块整体替换（L532-544）**
 
 把 `#### 5. 修改视频信息` 整块替换为：
 
@@ -2581,7 +2581,7 @@ Content-Type: multipart/form-data
 ```
 ```
 
-- [ ] **Step 9: design.md publish/offline 逻辑（L550、L556）**
+- [x] **Step 9: design.md publish/offline 逻辑（L550、L556）**
 
 ```diff
 -逻辑：`UPDATE t_video SET status = 1 WHERE id = ?`，同时更新 `updated_at`。
@@ -2593,7 +2593,7 @@ Content-Type: multipart/form-data
 +逻辑：`UPDATE t_video_info SET status = 0 WHERE id = ?`，同时更新 `updated_at`。
 ```
 
-- [ ] **Step 10: design.md 推荐步骤②（L620）**
+- [x] **Step 10: design.md 推荐步骤②（L620）**
 
 ```diff
 -  e. SELECT * FROM t_video WHERE status=1 AND id IN (切片ID)
@@ -2603,7 +2603,7 @@ Content-Type: multipart/form-data
 +     WHERE v.status=1 AND v.id IN (切片ID)
 ```
 
-- [ ] **Step 11: design.md 定时聚合逻辑（L703-708）**
+- [x] **Step 11: design.md 定时聚合逻辑（L703-708）**
 
 ```diff
    1. SELECT video_id, action, COUNT(*) FROM t_video_action_log GROUP BY video_id, action
@@ -2617,14 +2617,14 @@ Content-Type: multipart/form-data
    5. Redis ZADD video:popular (先 DEL 再批量 ZADD)
 ```
 
-- [ ] **Step 12: design.md job-service 依赖表（L715）**
+- [x] **Step 12: design.md job-service 依赖表（L715）**
 
 ```diff
 -| JdbcTemplate | 读 t_video_action_log + 写 t_video 计数 |
 +| JdbcTemplate | 读 t_video_action_log + upsert t_video_stat 计数 |
 ```
 
-- [ ] **Step 13: design.md 上传流程图（L794）**
+- [x] **Step 13: design.md 上传流程图（L794）**
 
 ```diff
 -   │   {title, videoKey, coverKey}    │  写入 t_video                 │
@@ -2632,7 +2632,7 @@ Content-Type: multipart/form-data
 +   │    videoKey, coverKey}           │  (status=0 未上架)            │
 ```
 
-- [ ] **Step 14: design.md 视频管理服务接口清单（L813-832）**
+- [x] **Step 14: design.md 视频管理服务接口清单（L813-832）**
 
 ```diff
    POST   /api/admin/video/save             # 直传完成后保存记录
@@ -2656,7 +2656,7 @@ Content-Type: multipart/form-data
 +    → 接收 CSV 文件（标题,分类,关键词,标签,封面URL,视频URL），入库 status=0
 ```
 
-- [ ] **Step 15: design.md VideoMapper 示例查询（L838-858）**
+- [x] **Step 15: design.md VideoMapper 示例查询（L838-858）**
 
 ```diff
 -    "SELECT * FROM t_video <where>" +
@@ -2679,7 +2679,7 @@ Content-Type: multipart/form-data
 
 （注释行 `// 分页搜索 — ID 精确匹配 + 标题模糊搜索 + 状态过滤` 同步改为 `// 分页搜索 — ID 精确匹配 + 标题模糊搜索 + 分类精确匹配 + 状态过滤`）
 
-- [ ] **Step 16: design.md 列表页 mock 图（L997-1004）**
+- [x] **Step 16: design.md 列表页 mock 图（L997-1004）**
 
 把表格 mock 块整体替换为：
 
@@ -2692,7 +2692,7 @@ Content-Type: multipart/form-data
 │ └─────────────────────────────────────────────────────────────────────────┘ │
 ```
 
-- [ ] **Step 17: design.md 列表页列定义（L1007-1017）**
+- [x] **Step 17: design.md 列表页列定义（L1007-1017）**
 
 ```diff
 -**列定义（8 列）：**
@@ -2707,7 +2707,7 @@ Content-Type: multipart/form-data
 +| 状态 | `status` | 80px | `<Tag>` 已发布/未上架 |
 ```
 
-- [ ] **Step 18: design.md 搜索栏描述（L1019-1025）**
+- [x] **Step 18: design.md 搜索栏描述（L1019-1025）**
 
 ```diff
 -**搜索栏（3 个过滤条件，均发送到后端）：**
@@ -2719,14 +2719,14 @@ Content-Type: multipart/form-data
 +| Select（状态） | `status` | 全部/已发布(1)/未上架(0) |
 ```
 
-- [ ] **Step 19: design.md 编辑弹窗描述（L1031）**
+- [x] **Step 19: design.md 编辑弹窗描述（L1031）**
 
 ```diff
 -- 点击 `[编辑]` → EditVideoModal 弹窗（修改标题/封面）
 +- 点击 `[编辑]` → EditVideoModal 弹窗（修改标题/分类/关键词/标签/封面，表单全量提交）
 ```
 
-- [ ] **Step 20: design.md 核心数据流 步骤2（L1186）**
+- [x] **Step 20: design.md 核心数据流 步骤2（L1186）**
 
 ```diff
 -     → SELECT t_video WHERE id IN (...) AND status=1 补全
@@ -2734,7 +2734,7 @@ Content-Type: multipart/form-data
 +       WHERE v.id IN (...) AND v.status=1 补全（计数 COALESCE 兜底 0）
 ```
 
-- [ ] **Step 21: design.md 核心数据流 步骤5 视频管理（L1202-1208）**
+- [x] **Step 21: design.md 核心数据流 步骤5 视频管理（L1202-1208）**
 
 ```diff
 -   管理后台 → :8082 GET /api/admin/video/list (id/title/status)
@@ -2748,61 +2748,61 @@ Content-Type: multipart/form-data
     管理后台 → :8082 POST /api/admin/video/{id}/publish|offline → 发布/下架
 ```
 
-- [ ] **Step 22: design.md 核心数据流 步骤6（L1213）**
+- [x] **Step 22: design.md 核心数据流 步骤6（L1213）**
 
 ```diff
 -     → UPDATE t_video 各计数
 +     → upsert t_video_stat 各计数
 ```
 
-- [ ] **Step 23: design.md 边界与约束（L1511）**
+- [x] **Step 23: design.md 边界与约束（L1511）**
 
 ```diff
 -| 共享数据库 | 5 个服务连同一 MySQL，各管各表，推荐服务只读 t_video |
 +| 共享数据库 | 5 个服务连同一 MySQL，各管各表，推荐服务只读 t_video_info + t_video_stat |
 ```
 
-- [ ] **Step 24: CLAUDE.md 共享表描述（L105）**
+- [x] **Step 24: CLAUDE.md 共享表描述（L105）**
 
 ```diff
 -- 共享表：`t_user`（user-service）、`t_video`（admin-service 写入 / recommend 只读 / job-service 更新计数）、`t_login_log` / `t_refresh_log` / `t_video_action_log`（log-service）。
 +- 共享表：`t_user`（user-service）、`t_video_info`（admin-service 写入 / recommend 只读）+ `t_video_stat`（job-service 写入 / recommend 只读）、`t_login_log` / `t_refresh_log` / `t_video_action_log`（log-service）。旧 `t_video` 已废弃（待手动删除）。
 ```
 
-- [ ] **Step 25: CLAUDE.md job-service 描述（L106）**
+- [x] **Step 25: CLAUDE.md job-service 描述（L106）**
 
 ```diff
 -- job-service 默认每 5 分钟（`job.aggregate.interval-ms` 可配置）对 `t_video_action_log` **全量重算**计数 → 回写 `t_video` → 重建 `video:popular`。
 +- job-service 默认每 5 分钟（`job.aggregate.interval-ms` 可配置）对 `t_video_action_log` **全量重算**计数 → upsert `t_video_stat` → JOIN `t_video_info` 重建 `video:popular`。
 ```
 
-- [ ] **Step 26: CLAUDE.md B 端数据流（L111）**
+- [x] **Step 26: CLAUDE.md B 端数据流（L111）**
 
 ```diff
 -- **B 端**：JWT 登录 → `prepare-upload` 拿 COS 预签名 PUT URL（10 分钟有效）→ 浏览器直传 COS → `save` 写 `t_video`。
 +- **B 端**：JWT 登录 → `prepare-upload` 拿 COS 预签名 PUT URL（10 分钟有效）→ 浏览器直传 COS → `save` 写 `t_video_info`（status=0 未上架，人工审核后发布）。
 ```
 
-- [ ] **Step 27: CLAUDE.md 业务规则 status（L136）**
+- [x] **Step 27: CLAUDE.md 业务规则 status（L136）**
 
 ```diff
 -- `t_video.status`：1 上架 / 0 下架（软删除）；动作枚举 `exposure/play/like/share/fav/click`（另有 `login`/`refresh` 用于日志表）。
 +- `t_video_info.status`：1 已发布 / 0 未上架（上传默认 0，人工审核后手动发布；下架即置 0）；动作枚举 `exposure/play/like/share/fav/click`（另有 `login`/`refresh` 用于日志表）。
 ```
 
-- [ ] **Step 28: CLAUDE.md 批量上传规则（L137）**
+- [x] **Step 28: CLAUDE.md 批量上传规则（L137）**
 
 ```diff
 -- 管理后台：JWT 24h 过期、单管理员账号（来自 `.env`）；批量上传 CSV 为 UTF-8/逗号分隔/无表头，COS 上传成功后才写库、失败清理已传对象（防孤儿文件）；视频 ≤100MB、封面 ≤5MB（Nginx `client_max_body_size 100m`）。
 +- 管理后台：JWT 24h 过期、单管理员账号（来自 `.env`）；批量上传 CSV 为 UTF-8/逗号分隔/无表头/6 列（标题,分类,关键词,标签,封面,视频），COS 上传成功后才写库、失败清理已传对象（防孤儿文件）；cate 为分类 ID（离线映射，后端不做校验）；视频 ≤100MB、封面 ≤5MB（Nginx `client_max_body_size 100m`）。
 ```
 
-- [ ] **Step 29: 全文档残留检查**
+- [x] **Step 29: 全文档残留检查**
 
 Run: `grep -rn "t_video\b" docs/design.md CLAUDE.md | grep -v "t_video_info\|t_video_stat\|t_video_action_log" || echo "无残留"`
 Expected: 只允许输出「无残留」或仅剩指向旧表废弃说明的引用（Step 4 的注记行）。
 
-- [ ] **Step 30: Commit**
+- [x] **Step 30: Commit**
 
 ```bash
 git add docs/design.md CLAUDE.md
@@ -2818,12 +2818,12 @@ git commit -m "docs: design.md/CLAUDE.md 同步 t_video_info + t_video_stat 重�
 **Interfaces:**
 - Consumes: Task 1-10 全部产物
 
-- [ ] **Step 1: 确认本地依赖就绪**
+- [x] **Step 1: 确认本地依赖就绪**
 
 Run: `docker ps -qf name=mysql`（MySQL 8 容器在跑）、`redis-cli ping`（返回 PONG）。
 Expected: 两者就绪；schema 已含新表（Task 1 已导入）。
 
-- [ ] **Step 2: 直跑 video-admin-service（dev profile）**
+- [x] **Step 2: 直跑 video-admin-service（dev profile）**
 
 Run:
 
@@ -2834,7 +2834,7 @@ SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run
 
 Expected: 启动成功，监听 8082。管理账号密码以 `src/main/resources/application-dev.yml` 中 admin 配置为准（记作 $ADMIN_USER/$ADMIN_PASS）。
 
-- [ ] **Step 3: 登录并保存一条视频**
+- [x] **Step 3: 登录并保存一条视频**
 
 Run:
 
@@ -2856,7 +2856,7 @@ docker exec -i $(docker ps -qf name=mysql) mysql -uroot -proot mini_spread \
 
 Expected: `status=0`、`video_path='videos/test.mp4'`、cate/keyword/tags 已写入。
 
-- [ ] **Step 4: 列表接口验证 cate 过滤与新字段**
+- [x] **Step 4: 列表接口验证 cate 过滤与新字段**
 
 Run:
 
@@ -2867,7 +2867,7 @@ curl -s "localhost:8082/api/admin/video/list?page=1&size=10&cate=other" -H "Auth
 
 Expected: `cate=food` 返回 1 条且 records 含 `cate/keyword/tags/videoPath`（无 likeCount 等计数字段）；`cate=other` 返回 0 条。
 
-- [ ] **Step 5: 编辑接口全量覆盖验证**
+- [x] **Step 5: 编辑接口全量覆盖验证**
 
 Run:
 
@@ -2878,7 +2878,7 @@ curl -s -X PUT "localhost:8082/api/admin/video/1" -H "Authorization: Bearer $TOK
 
 Expected: `{"code":200,...}`；查库确认 cate=travel、keyword=k1,k2、tags=t1、title 已更新。
 
-- [ ] **Step 6: 发布接口验证**
+- [x] **Step 6: 发布接口验证**
 
 Run:
 
@@ -2888,7 +2888,7 @@ curl -s -X POST "localhost:8082/api/admin/video/1/publish" -H "Authorization: Be
 
 Expected: 查库 `status=1`。
 
-- [ ] **Step 7: 直跑 video-recommend-service 并验证推荐返回**
+- [x] **Step 7: 直跑 video-recommend-service 并验证推荐返回**
 
 Run:
 
@@ -2905,7 +2905,7 @@ curl -s "localhost:8083/api/video/recommend?page=1&size=4&visitorId=testvisitor"
 
 Expected: `list` 含 id=1 的视频，且 `likeCount/shareCount/favCount/playCount` 均为 0（无统计行，COALESCE 兜底）。
 
-- [ ] **Step 8: 直跑 job-service 并验证计数聚合**
+- [x] **Step 8: 直跑 job-service 并验证计数聚合**
 
 先造日志数据：
 
@@ -2928,7 +2928,7 @@ redis-cli ZREVRANGE video:popular 0 -1 WITHSCORES
 
 Expected: `t_video_stat` 中 id=1 的 play_count=2、like_count=1；`video:popular` 含 member "1"。
 
-- [ ] **Step 9: 管理后台浏览器验证**
+- [x] **Step 9: 管理后台浏览器验证**
 
 Run: `cd frontends/video-admin-web && npm run dev`（admin-service 直跑时需在 shell 导出 `COS_SECRET_ID/COS_SECRET_KEY/COS_BUCKET/COS_CDN_DOMAIN` 后重启 admin-service，否则 prepare-upload 失败）
 

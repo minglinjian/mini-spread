@@ -28,8 +28,7 @@ App({
   globalData: {
     userId: null,
     loginBlocked: false,       // 拦截态: userId 与 visitorId 皆无
-    blockedPermanently: false, // 永久拦截态: 手动重试耗尽（按钮置灰）
-    baseUrl: null  // 各服务地址见 config.js
+    blockedPermanently: false  // 永久拦截态: 手动重试耗尽（按钮置灰）
   },
 
   _manualRetriesUsed: 0,  // 手动重试失败轮数（每次冷启动重置）

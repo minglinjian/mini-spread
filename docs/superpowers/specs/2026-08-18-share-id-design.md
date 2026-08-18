@@ -1,7 +1,7 @@
 # 小程序分享 share_id 生成与解析方案
 
 - 日期：2026-08-18
-- 状态：待用户审阅确认
+- 状态：已实现（2026-08-18 归档标注）
 - 范围：`frontends/wechat-app`（utils/shareId.js 新增 + config.js）+ `docs/design.md`；后端零改动
 
 ## 1. 背景与目标

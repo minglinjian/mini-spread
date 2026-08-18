@@ -1,8 +1,8 @@
 /**
  * 后端服务地址配置
  *
- * 开发环境: 本地 Docker — http://localhost (Nginx 反向代理)
- * 生产环境: CVM Nginx — https://api.example.com
+ * baseUrl 统一为生产域名（Nginx 反向代理后不再区分端口）；
+ * 本地联调需 hosts 指向 + 自签证书（见 CLAUDE.md「本地开发部署」）。
  *
  * 微信小程序需将 baseUrl 添加到后台 request 合法域名列表。
  */

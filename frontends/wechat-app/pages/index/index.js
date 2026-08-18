@@ -248,21 +248,6 @@ Page({
     if (index >= this.data.videos.length - 2 && this.data.hasMore) {
       this.loadMore()
     }
-
-    // 到达最后一条且无更多时，弹一次 toast（每轮加载周期只弹一次）
-    if (index === this.data.videos.length - 1 && !this.data.hasMore) {
-      this.showNoMoreOnce()
-    }
-  },
-
-  /**
-   * 触底"没有更多"提示（每轮加载周期内只弹一次 toast）
-   */
-  showNoMoreOnce() {
-    if (this._noMoreToastShown) return
-
-    this._noMoreToastShown = true
-    wx.showToast({ title: '没有更多视频了', icon: 'none' })
   },
 
   /**
@@ -273,13 +258,6 @@ Page({
     if (videos && videos.length > 0) {
       reporter.report(this.data.userId, videos[0].id, 'exposure')
     }
-  },
-
-  /**
-   * swiper 过渡动画中 — 可用于更精确的曝光判断
-   */
-  onSwiperTransition(e) {
-    // 预留，暂不处理
   },
 
   /**

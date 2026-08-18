@@ -92,7 +92,7 @@ job-service 内部:
 | **用户服务** | 8081 | 用户登录、注册、新用户判断 | `t_user` |
 | **视频管理服务** | 8082 | 上传、下架、发布、修改、分页列表搜索、JWT 登录认证 | `t_video_info` |
 | **视频推荐服务** | 8083 | 个性化推荐（召回只读 Redis + 特征过滤读 Redis + ID 补全读 MySQL）、曝光/下发 ZSet 双通道去重过滤 | — |
-| **日志服务** | 8084 | 行为日志接收、异步写入；曝光额外实时写 Redis ZSet（不计数不统计） | `t_login_log`, `t_video_action_log` |
+| **日志服务** | 8084 | 行为日志接收、异步写入；曝光额外实时写 Redis ZSet（不计数不统计）；分享归因 + 卡片点击归因 | `t_login_log`, `t_video_action_log`, `t_share_log`, `t_share_click_log` |
 | **定时任务服务** | 8085 | 定时聚合 t_video_action_log → upsert t_video_stat 计数 → 写 Redis 热门 ZSet；定时写视频特征缓存 video:feature:{id} | `t_video_stat` |
 
 ---
@@ -102,7 +102,7 @@ job-service 内部:
 ```
 mini-spread/
 ├── config/
-│   ├── nginx.conf.template          # Nginx 配置模板（envsubst 变量替换）
+│   ├── nginx.conf                   # Nginx 配置（envsubst 变量替换，Compose 挂载为模板）
 │   └── ssl/                         # SSL 证书（gitignore，不入库）
 │
 ├── backend/
@@ -119,7 +119,7 @@ mini-spread/
 │   │       │   ├── entity/User.java
 │   │       │   └── dto/LoginRequest.java, LoginResponse.java
 │   │       └── resources/
-│   │           ├── application-dev.yml       # 本地开发（含默认值，继承自原 application.yml）
+│   │           ├── application-dev.yml       # 本地开发（含默认值，开箱即用）
 │   │           └── application-prod.yml      # 生产环境（完整配置，强制 env var）
 │   │
 │   ├── video-admin-service/         # 视频管理服务 (8082)
@@ -173,8 +173,18 @@ mini-spread/
 │   │   ├── settings.xml
 │   │   ├── pom.xml
 │   │   └── src/main/
-│   │       ├── application-dev.yml
-│   │       └── application-prod.yml
+│   │       ├── java/com/minispread/log/
+│   │       │   ├── LogServiceApplication.java
+│   │       │   ├── controller/LogController.java
+│   │       │   ├── service/LogService.java + impl/
+│   │       │   ├── mapper/                  # LoginLog / VideoActionLog / ShareLog / ShareClickLog
+│   │       │   ├── entity/                  # 4 张表实体
+│   │       │   ├── config/ExposureProperties.java
+│   │       │   ├── redis/ExposureRedis.java
+│   │       │   └── dto/
+│   │       └── resources/
+│   │           ├── application-dev.yml
+│   │           └── application-prod.yml
 │   │
 │   ├── job-service/                 # 定时任务服务 (8085)
 │   │   ├── Dockerfile
@@ -184,7 +194,11 @@ mini-spread/
 │   │       ├── java/com/minispread/job/
 │   │       │   ├── JobServiceApplication.java
 │   │       │   ├── config/RedisConfig.java
-│   │       │   └── schedule/CountAggregateJob.java
+│   │       │   ├── config/JacksonConfig.java
+│   │       │   ├── dto/VideoFeature.java
+│   │       │   └── schedule/
+│   │       │       ├── CountAggregateJob.java
+│   │       │       └── VideoFeatureJob.java
 │   │       └── resources/
 │   │           ├── application-dev.yml  # 本地开发（含默认值）
 │   │           └── application-prod.yml  # 生产环境（强制 env var）
@@ -203,7 +217,9 @@ mini-spread/
 │   │   └── utils/
 │   │       ├── api.js               # 统一 call(method, path, data)
 │   │       ├── reporter.js          # 日志上报封装
-│   │       └── visitor.js           # 访客ID 生成/持久化
+│   │       ├── visitor.js           # 访客ID 生成/持久化
+│   │       ├── shareId.js           # share_id 生成/解析
+│   │       └── entry.js             # 入口场景识别（分享卡片/主动打开）
 │   │
 │   └── video-admin-web/             # PC 管理后台
 │       ├── package.json
@@ -292,6 +308,7 @@ openssl req -x509 -newkey rsa:2048 \
 - 仅 Chrome/Edge 支持文件夹选择（`<input webkitdirectory>`），文件通过 `webkitRelativePath` 与 CSV 相对路径匹配
 - 每行独立执行：`prepare-upload` → PUT 封面/视频到 COS → `save` 写 MySQL（**COS 成功后才写库**）
 - 行级失败不阻塞其它行，页面显示每行状态，失败原因打印 `console.error`
+- 注意：行失败时不清理该行已上传的 COS 对象（可能残留孤儿文件），与模式 B 的失败清理行为不同
 
 ```
 CSV: 标题,分类,关键词,标签,covers/001.jpg,videos/001.mp4
@@ -404,7 +421,7 @@ CSV: 标题,分类,关键词,标签,https://xx.com/covers/001.jpg,https://xx.com
 | id | BIGINT PK | 自增主键 |
 | user_id | BIGINT | 用户 |
 | video_id | BIGINT | 视频 |
-| action | VARCHAR(32) | exposure / play / share / click |
+| action | VARCHAR(32) | exposure / play / click（share 已废弃: 分享归因走 t_share_log，保留仅兼容历史数据） |
 | visitor_id | VARCHAR(64) | 访客ID |
 | ip | VARCHAR(64) | 客户端IP |
 | created_at | DATETIME | 上报时间 |
@@ -581,7 +598,7 @@ Content-Type: multipart/form-data
   cate      - 分类ID（允许清空）
   keyword   - 关键词，逗号分隔（允许清空）
   tags      - 标签，逗号分隔（允许清空）
-  coverFile - 新封面文件（可选，不传不换封面）
+  coverFile - 新封面文件（可选，不传不换封面；封面经 CVM 中转上传 COS —— 预签名直传架构下唯一例外，封面 ≤5MB）
 
 响应: { "code": 200, "data": { "id": 1, "title": "新标题" } }
 ```
@@ -1089,18 +1106,18 @@ RecommendController
 ```
 LogController
   POST /api/log/action
-    → logService.process(userId, videoId, action)
+    → logService.process(userId, videoId, action, visitorId, ip)
       → 根据 action 类型路由到不同表:
-        action = "login"  → loginLogMapper.insert(userId)
-        其他               → videoActionLogMapper.insert(userId, videoId, action)
+        action = "login"  → loginLogMapper.insert(new LoginLog(userId, visitorId, ip))
+        其他               → videoActionLogMapper.insert(new VideoActionLog(userId, videoId, action, visitorId, ip))
 ```
 
 ```java
 @Async
-public void process(Long userId, Long videoId, String action) {
+public void process(Long userId, Long videoId, String action, String visitorId, String ip) {
     switch (action) {
-        case "login"   → loginLogMapper.insert(new LoginLog(userId));
-        default        → videoActionLogMapper.insert(new VideoActionLog(userId, videoId, action));
+        case "login"   → loginLogMapper.insert(new LoginLog(userId, visitorId, ip));
+        default        → videoActionLogMapper.insert(new VideoActionLog(userId, videoId, action, visitorId, ip));
     }
 }
 ```
@@ -1131,6 +1148,7 @@ public void process(Long userId, Long videoId, String action) {
 | `/` | — | 是 | 重定向到 `/videos` |
 | `/videos` | VideoListPage | 是 | 视频列表（默认首页） |
 | `/videos/upload` | UploadPage | 是 | 上传视频 |
+| `/videos/upload/batch` | BatchUploadPage | 是 | 批量上传（CSV 双模式） |
 
 ### 视频列表页 (VideoListPage)
 
@@ -1150,7 +1168,7 @@ public void process(Long userId, Long videoId, String action) {
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-**列定义（11 列）：**
+**列定义（10 列）：**
 
 | 列名 | 字段 | 宽度 | 说明 |
 |------|------|------|------|
@@ -1342,8 +1360,8 @@ function report(userId, videoId, action) {
 | 文件 | 职责 |
 |------|------|
 | `pages/index` | swiper 纵向视频流，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId（加载更多自然带上）；userId 与 visitorId 皆无时展示"请求异常，请稍后重试"拦截视图（"再试一次"按钮，手动重试超限后按钮置灰；app 通知进入/解锁） |
-| `components/video-card` | 播放/暂停切换（抖音式：暂停居中 ▶、点画面暂停）、封面、拖拽进度条 + 时间显示（seek）、标题两行省略 + 底部渐变遮罩 |
-| `components/action-bar` | 分享按钮（`button open-type="share"` 调起微信分享面板，触发页面 onShareAppMessage；无计数展示） |
+| `components/video-card` | 播放/暂停切换（抖音式：暂停居中 ▶、点画面暂停）、封面、拖拽进度条 + 时间显示（seek）、标题单行截断 + 底部渐变遮罩（标题底边与分享图标底边对齐） |
+| `components/action-bar` | 分享按钮（`button open-type="share"` 调起微信分享面板，触发页面 onShareAppMessage；微信转发图标 + 「分享」标签，无计数展示；button 为原生组件，框架默认宽度需 `.action-bar .action-item` 双类选择器提权重置） |
 
 ### 核心交互的 API 调用映射
 
@@ -1352,8 +1370,8 @@ function report(userId, videoId, action) {
 | 登录 | `api.call('POST', '/api/user/login', {code})` + `reporter.report(userId, null, 'login')`（获取链路见 app.js 状态机） |
 | 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...&page=...&size=...')`（无 userId 不传该参数；api.js 自动附 visitorId，参与曝光/下发去重合并过滤） |
 | 滑动曝光 | `reporter.report(userId, videoId, 'exposure')`（log-service 实时写 Redis 曝光 ZSet；visitorId 模式 userId 为空仍上报） |
-| 分享/播放 | `reporter.report(userId, videoId, action)`（visitorId 模式 userId 为空仍上报） |
-| 分享 | 按钮 tap → `reporter.report(userId, videoId, 'share')`（计数）；页面 `onShareAppMessage` 生成 share_id → `reporter.reportShare(...)` 写分享表 → 卡片 `{title: '<标题>｜已播放 N 次', path: '/pages/index/index?share_id=...', imageUrl: coverUrl}` |
+| 播放 | `reporter.report(userId, videoId, 'play')`（visitorId 模式 userId 为空仍上报） |
+| 分享 | 按钮 tap → 微信分享面板；页面 `onShareAppMessage` 生成 share_id → `reporter.reportShare(...)` 写分享表 → 卡片 `{title: '<标题>｜已播放 N 次', path: '/pages/index/index?share_id=...', imageUrl: coverUrl}`（分享次数不再统计） |
 | 点击分享卡片进入 | 首页 onLoad 识别入口（query 含 share_id）→ 登录状态机就绪后：parseShareId 严格校验 → `reporter.reportShareClick(...)` → `GET /api/video/info?videoId=` 卡片视频置首（失败忽略）→ `GET /api/video/recommend?shareId=` 列表追加其后（热启动经 onShow 接管，同一入口不重复执行） |
 
 ---
@@ -1526,7 +1544,7 @@ cd frontends/video-admin-web && npm install && npm run dev
 
 ```bash
 # 检查 5 个服务健康状态
-curl http://localhost:8081/actuator/health  # 用户服务
+curl -X POST http://localhost:8081/api/user/login -H 'Content-Type: application/json' -d '{"code":"x"}'  # 用户服务（无 actuator，用业务接口验证；返回业务错误码即说明服务已起）
 curl http://localhost:8083/api/video/recommend?userId=1&page=1  # 推荐服务
 curl http://localhost:8082/api/admin/video/list?page=1  # 管理服务
 curl -X POST http://localhost:8084/api/log/action \
@@ -1607,7 +1625,7 @@ cp .env.example .env
 #   SPRING_PROFILES_ACTIVE=prod
 #   MYSQL_HOST=10.0.0.4            # CVM 内网 IP（容器在桥接网络，连不到宿主机 127.0.0.1，必须用内网 IP）
 #   MYSQL_PASSWORD=<密码>
-#   REDIS_HOST=127.0.0.1
+#   REDIS_HOST=10.0.0.4            # CVM 内网 IP（原因同 MySQL: 容器在桥接网络，连不到宿主机 127.0.0.1）
 #   REDIS_PASSWORD=<密码>
 #   COS_SECRET_ID/KEY=实际密钥
 #   COS_CDN_DOMAIN=https://cdn.example.com
@@ -1630,7 +1648,7 @@ mkdir -p config/ssl
 # 确保 .env 中的 NGINX_SSL_CERT / NGINX_SSL_CERT_KEY 路径匹配
 ```
 
-> **推荐方案**：在腾讯云 CDN 控制台申请免费 SSL 证书，CDN 节点做 HTTPS 终止，源站 Nginx 只监听 80 端口。此时可修改 `nginx.conf.template` 去除 HTTPS server block。
+> **推荐方案**：在腾讯云 CDN 控制台申请免费 SSL 证书，CDN 节点做 HTTPS 终止，源站 Nginx 只监听 80 端口。此时可修改 `config/nginx.conf` 去除 HTTPS server block。
 
 #### 6. 构建管理后台
 
@@ -1733,4 +1751,4 @@ ufw status
 | MySQL/Redis | CVM 裸装（不在 Docker），后续可平滑迁移 TencentDB |
 | SecretKey 安全 | 永不出 CVM，仅在签名那一刻使用，签名 URL 10 分钟过期 |
 | SSL 证书 | `config/ssl/` 已加入 .gitignore，永不入库 |
-| Nginx 配置 | 模板化（nginx.conf.template），域名/证书路径通过 .env 注入 |
+| Nginx 配置 | 模板化（config/nginx.conf，Compose 挂载为模板 envsubst 替换），域名/证书路径通过 .env 注入 |

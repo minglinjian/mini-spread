@@ -1,6 +1,6 @@
 <!--
   video-card 组件
-  单个视频卡片: 封面 + 播放器 + 进度条 + 标题 + 错误处理
+  单个视频卡片: 封面 + 播放器 + 进度条 + 拖拽时间 + 标题 + 错误处理
 
   props:
     video    — 视频数据 { id, videoUrl, coverUrl, title, duration }
@@ -51,7 +51,7 @@
     <view class="video-title">{{video.title}}</view>
   </view>
 
-  <!-- 进度条（抖音式: 左右留边距贴底，支持拖拽定位，暂停/拖拽时显示时间） -->
+  <!-- 进度条（抖音式: 左右留边距贴底，支持拖拽定位，拖拽时屏幕中央显示时间） -->
   <view class="progress-wrap">
     <view
       class="progress-bar"
@@ -67,14 +67,14 @@
         </view>
       </view>
     </view>
-
-    <!-- 时间显示（暂停或拖拽时显示） -->
-    <view wx:if="{{!isPlaying || isDragging}}" class="progress-time">{{currentTimeText}} / {{durationText}}</view>
   </view>
 
-  <!-- 播放图标（暂停时居中显示，含初始封面状态；播放中隐藏）
+  <!-- 拖拽时间（抖音式: 拖拽进度条时屏幕中央大字显示 xx/xx，松手隐藏） -->
+  <view wx:if="{{isDragging}}" class="drag-time">{{currentTimeText}} / {{durationText}}</view>
+
+  <!-- 播放图标（暂停时居中显示，含初始封面状态；播放中/拖拽中隐藏）
        三角形用 CSS 绘制，避免 iOS 真机上 ▶ 字符渲染成灰色方块 -->
-  <view wx:if="{{!isPlaying && !showError}}" class="play-icon" catchtap="togglePlay">
+  <view wx:if="{{!isPlaying && !showError && !isDragging}}" class="play-icon" catchtap="togglePlay">
     <view class="play-triangle"></view>
   </view>
 

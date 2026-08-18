@@ -1,6 +1,6 @@
 # 视频特征缓存与推荐过滤 实现计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** job-service 每 10 分钟把已发布视频特征（cate/keyword）写入 Redis，recommend-service 在召回后增加分类白名单过滤环节。
 
@@ -38,7 +38,7 @@
 - Consumes: 现有 `JdbcTemplate`、`StringRedisTemplate` Bean；`@EnableScheduling` 已在 `JobServiceApplication` 上。
 - Produces: Redis key `video:feature:{videoId}` = `{"cate":"...","keyword":"..."}`，TTL 7 天 — Task 4 的推荐流水线依赖这些 key 做过滤。
 
-- [ ] **Step 1: pom.xml 新增 jackson-databind 依赖**
+- [x] **Step 1: pom.xml 新增 jackson-databind 依赖**
 
 在 `commons-pool2` 依赖之后插入：
 
@@ -50,7 +50,7 @@
         </dependency>
 ```
 
-- [ ] **Step 2: 新建特征 DTO**
+- [x] **Step 2: 新建特征 DTO**
 
 创建 `backend/job-service/src/main/java/com/minispread/job/dto/VideoFeature.java`：
 
@@ -80,7 +80,7 @@ public class VideoFeature {
 }
 ```
 
-- [ ] **Step 3: 新建特征写入定时任务**
+- [x] **Step 3: 新建特征写入定时任务**
 
 创建 `backend/job-service/src/main/java/com/minispread/job/schedule/VideoFeatureJob.java`：
 
@@ -192,7 +192,7 @@ public class VideoFeatureJob {
 }
 ```
 
-- [ ] **Step 3b: 新建 JacksonConfig（ObjectMapper Bean）**
+- [x] **Step 3b: 新建 JacksonConfig（ObjectMapper Bean）**
 
 创建 `backend/job-service/src/main/java/com/minispread/job/config/JacksonConfig.java`：
 
@@ -220,7 +220,7 @@ public class JacksonConfig {
 }
 ```
 
-- [ ] **Step 4: dev/prod 两个 yml 新增 job.feature 配置**
+- [x] **Step 4: dev/prod 两个 yml 新增 job.feature 配置**
 
 `application-dev.yml` 与 `application-prod.yml` 中，`job:` 段同样改为：
 
@@ -234,7 +234,7 @@ job:
     ttl-seconds: 604800      # 特征缓存 TTL（秒，7 天）
 ```
 
-- [ ] **Step 5: 编译并本地启动验证**
+- [x] **Step 5: 编译并本地启动验证**
 
 编译检查：
 
@@ -262,7 +262,7 @@ redis-cli TTL video:feature:<上一步查到的 id>
 
 预期：GET 返回 JSON（形如 `{"cate":"travel","keyword":"..."}`），TTL 在 1~604800 之间。验证完 Ctrl+C 停服务（特征 key 保留 7 天，供 Task 4 使用）。
 
-- [ ] **Step 6: 停下汇报，等用户确认后提交**
+- [x] **Step 6: 停下汇报，等用户确认后提交**
 
 汇报改动文件清单与验证输出；commit 命令（用户确认后执行）：
 
@@ -289,7 +289,7 @@ git commit -m "feat: job-service 新增视频特征缓存定时任务（每 10 �
 - Consumes: 现有 `RecallProperties`（prefix `mini-spread.recommend`）。
 - Produces: `RecallProperties.getValidCates() → List<String>`（Task 4 的 `filterByFeature` 使用）、`RecallProperties.getFeatureBatchSize() → int`（Task 3 的 `getVideoFeatures` 使用）。
 
-- [ ] **Step 1: RecallProperties 新增两个字段**
+- [x] **Step 1: RecallProperties 新增两个字段**
 
 在 `historyTtlSeconds` 字段之后插入，并同步更新类 javadoc：
 
@@ -311,7 +311,7 @@ git commit -m "feat: job-service 新增视频特征缓存定时任务（每 10 �
  * mini-spread.recommend.feature-batch-size    特征缓存 MGET 分批大小，默认 100
 ```
 
-- [ ] **Step 2: dev yml 新增配置**
+- [x] **Step 2: dev yml 新增配置**
 
 `application-dev.yml` 的 `mini-spread.recommend:` 段，在 `history-ttl-seconds` 之后插入（与 prod 完全一致，均无默认值）：
 
@@ -320,7 +320,7 @@ git commit -m "feat: job-service 新增视频特征缓存定时任务（每 10 �
     feature-batch-size: 100   # 特征缓存 MGET 分批大小
 ```
 
-- [ ] **Step 3: prod yml 新增配置**
+- [x] **Step 3: prod yml 新增配置**
 
 `application-prod.yml` 的 `mini-spread.recommend:` 段，在 `history-ttl-seconds` 之后插入：
 
@@ -329,7 +329,7 @@ git commit -m "feat: job-service 新增视频特征缓存定时任务（每 10 �
     feature-batch-size: 100   # 特征缓存 MGET 分批大小
 ```
 
-- [ ] **Step 4: 编译 + 启动验证**
+- [x] **Step 4: 编译 + 启动验证**
 
 ```bash
 cd backend/video-recommend-service && mvn -s settings.xml compile
@@ -340,7 +340,7 @@ MINI_SPREAD_RECOMMEND_VALID_CATES=travel SPRING_PROFILES_ACTIVE=dev mvn -s setti
 
 说明：`MINI_SPREAD_RECOMMEND_VALID_CATES` 是 dev 直跑必填环境变量（与 WECHAT_SECRET 同模式），不导出则绑定为空 → 推荐接口返回空列表（fail-closed，属预期行为）。
 
-- [ ] **Step 5: 停下汇报，等用户确认后提交**
+- [x] **Step 5: 停下汇报，等用户确认后提交**
 
 ```bash
 git add backend/video-recommend-service/src/main/java/com/minispread/recommend/config/RecallProperties.java \
@@ -361,7 +361,7 @@ git commit -m "feat: recommend-service 配置新增 valid-cates 分类白名单�
 - Consumes: Task 2 的 `props.getFeatureBatchSize()`；Spring 自动装配的 `ObjectMapper` Bean（web starter 自带 Jackson）。
 - Produces: `VideoCache.getVideoFeatures(List<Long> ids) → Map<Long, VideoFeature>` — Task 4 的 `filterByFeature` 使用；Map 只含成功读取且解析成功的 id。
 
-- [ ] **Step 1: 新建特征 DTO**
+- [x] **Step 1: 新建特征 DTO**
 
 创建 `backend/video-recommend-service/src/main/java/com/minispread/recommend/cache/VideoFeature.java`：
 
@@ -385,7 +385,7 @@ public class VideoFeature {
 }
 ```
 
-- [ ] **Step 2: VideoCache 注入 ObjectMapper 并新增常量**
+- [x] **Step 2: VideoCache 注入 ObjectMapper 并新增常量**
 
 `VideoCache.java` 顶部修改：
 
@@ -421,7 +421,7 @@ import java.util.Map;
  *   推荐时按 mini-spread.recommend.feature-batch-size 分批 MGET，做分类白名单过滤
 ```
 
-- [ ] **Step 3: VideoCache 新增 getVideoFeatures 方法**
+- [x] **Step 3: VideoCache 新增 getVideoFeatures 方法**
 
 在「写入」段落之前（`// ==================== 写入 ====================` 上方）插入：
 
@@ -475,7 +475,7 @@ import java.util.Map;
     }
 ```
 
-- [ ] **Step 4: 编译验证**
+- [x] **Step 4: 编译验证**
 
 ```bash
 cd backend/video-recommend-service && mvn -s settings.xml compile
@@ -483,7 +483,7 @@ cd backend/video-recommend-service && mvn -s settings.xml compile
 
 预期：BUILD SUCCESS。（功能验证在 Task 4 的流水线接口验证中一并覆盖。）
 
-- [ ] **Step 5: 停下汇报，等用户确认后提交**
+- [x] **Step 5: 停下汇报，等用户确认后提交**
 
 ```bash
 git add backend/video-recommend-service/src/main/java/com/minispread/recommend/cache/VideoFeature.java \
@@ -502,7 +502,7 @@ git commit -m "feat: VideoCache 新增视频特征分批 MGET 读取（video:fea
 - Consumes: Task 2 的 `RecallProperties`（`validCates`）、Task 3 的 `VideoCache.getVideoFeatures`、现有 `videoMapper.selectByIdsIn`（含 status=1 + JOIN 计数）。
 - Produces: `GET /api/video/recommend` 行为变化 — 返回列表仅含 cate ∈ valid-cates 的视频；`hasMore` 新口径（本页填满 size 且 eligible > size）。
 
-- [ ] **Step 1: 改写 RecommendServiceImpl（完整替换文件内容）**
+- [x] **Step 1: 改写 RecommendServiceImpl（完整替换文件内容）**
 
 将 `RecommendServiceImpl.java` 整体替换为以下内容（保留未提交工作区中的「下发记录同步写入」改动）：
 
@@ -677,7 +677,7 @@ public class RecommendServiceImpl implements RecommendService {
 }
 ```
 
-- [ ] **Step 2: 编译 + 启动 + 正向接口验证**
+- [x] **Step 2: 编译 + 启动 + 正向接口验证**
 
 前置条件：Task 1 验证已执行（Redis 有 `video:feature:{id}` key）。
 
@@ -696,7 +696,7 @@ curl "http://localhost:8083/api/video/recommend?page=1&size=4&visitorId=verify-f
 
 注意：若 `video:popular` 为空导致召回为空，先确认本地 Redis 有该 ZSet（`redis-cli ZCARD video:popular`）；没有则等 job-service 聚合一次，或手工补一条再验证：`redis-cli ZADD video:popular 100 <已发布视频id>`。
 
-- [ ] **Step 3: fail-closed 反向验证**
+- [x] **Step 3: fail-closed 反向验证**
 
 停服务，用环境变量覆盖 valid-cates 重启：
 
@@ -712,7 +712,7 @@ curl "http://localhost:8083/api/video/recommend?page=1&size=4&visitorId=verify-f
 
 说明：hasMore 正向多页场景需要 eligible > size 的候选池，当前 dev 库数据不足，以代码走查 + 上述两路径验证为准。
 
-- [ ] **Step 4: 停下汇报，等用户确认后提交**
+- [x] **Step 4: 停下汇报，等用户确认后提交**
 
 ```bash
 git add backend/video-recommend-service/src/main/java/com/minispread/recommend/service/impl/RecommendServiceImpl.java
@@ -729,7 +729,7 @@ git commit -m "feat: 推荐流水线新增特征过滤环节（cate 白名单 + 
 - Modify: `docker-compose.yml`（video-recommend-service 环境变量透传）
 - Modify: `.env.example`（新增推荐配置段；改完提示用户同步 .env）
 
-- [ ] **Step 1: design.md — 架构大图 job-service 内部块**
+- [x] **Step 1: design.md — 架构大图 job-service 内部块**
 
 将：
 
@@ -750,14 +750,14 @@ job-service 内部:
                        ──► 写入 Redis video:feature:{id}（每 10 分钟，只写 status=1）
 ```
 
-- [ ] **Step 2: design.md — 各服务职责表两行**
+- [x] **Step 2: design.md — 各服务职责表两行**
 
 | 原 | 新 |
 |---|---|
 | **视频推荐服务** \| 8083 \| 个性化推荐（召回只读 Redis + ID 补全读 MySQL）、曝光/下发 ZSet 双通道去重过滤 | **视频推荐服务** \| 8083 \| 个性化推荐（召回只读 Redis + 特征过滤读 Redis + ID 补全读 MySQL）、曝光/下发 ZSet 双通道去重过滤 |
 | **定时任务服务** \| 8085 \| 定时聚合 t_video_action_log → upsert t_video_stat 计数 → 写 Redis 热门 ZSet | **定时任务服务** \| 8085 \| 定时聚合 t_video_action_log → upsert t_video_stat 计数 → 写 Redis 热门 ZSet；定时写视频特征缓存 video:feature:{id} |
 
-- [ ] **Step 3: design.md — 数据库设计新增「视频特征缓存」小节**
+- [x] **Step 3: design.md — 数据库设计新增「视频特征缓存」小节**
 
 在「推荐去重数据」小节的「**推荐过滤**」段落之后、「### 用户登录日志表」之前插入：
 
@@ -774,7 +774,7 @@ job-service 内部:
 
 ```
 
-- [ ] **Step 4: design.md — 推荐接口「两步流水线」改「三步流水线」**
+- [x] **Step 4: design.md — 推荐接口「两步流水线」改「三步流水线」**
 
 将「#### 9. 获取推荐视频列表」中的「**两步流水线：**」代码块整体替换为：
 
@@ -811,7 +811,7 @@ hasMore = 本页填满 size 且特征过滤后剩余数 > size
 ```
 ```
 
-- [ ] **Step 5: design.md — 推荐接口配置 yaml 块**
+- [x] **Step 5: design.md — 推荐接口配置 yaml 块**
 
 将「**配置（application.yml）：**」代码块替换为：
 
@@ -828,7 +828,7 @@ mini-spread:
           size: 100            # 该策略召回数量
 ```
 
-- [ ] **Step 6: design.md — job-service 章节（五、定时任务服务）**
+- [x] **Step 6: design.md — job-service 章节（五、定时任务服务）**
 
 1. 目录结构代码块：`schedule/` 下追加两行：
 
@@ -873,7 +873,7 @@ job:
     ttl-seconds: 604800  # 7 天
 ```
 
-- [ ] **Step 7: design.md — 各服务详细设计「3. 视频推荐服务」代码块**
+- [x] **Step 7: design.md — 各服务详细设计「3. 视频推荐服务」代码块**
 
 将：
 
@@ -904,7 +904,7 @@ job:
         → 同步 ZADD 下发记录（只写最终下发的 id；user 优先，无 user 用 visitor，只写一个 key）
 ```
 
-- [ ] **Step 8: CLAUDE.md — key 表与数据流**
+- [x] **Step 8: CLAUDE.md — key 表与数据流**
 
 1. 服务间协调 key 表，`video:popular` 行后新增：
 
@@ -916,7 +916,7 @@ job:
 
 3. 「常用命令」后端段「dev profile 下仍无默认值的配置（默认空串），需在 shell 中先导出」一行，在 `COS_CDN_DOMAIN`（video-admin-service 上传必需）之后追加：`MINI_SPREAD_RECOMMEND_VALID_CATES`（video-recommend-service 推荐必需，空 = 拦截全部返回空列表）。
 
-- [ ] **Step 9: docker-compose.yml 环境变量透传**
+- [x] **Step 9: docker-compose.yml 环境变量透传**
 
 `video-recommend-service` 的 `environment:` 段，`COS_CDN_DOMAIN` 行后新增：
 
@@ -924,7 +924,7 @@ job:
       MINI_SPREAD_RECOMMEND_VALID_CATES: ${MINI_SPREAD_RECOMMEND_VALID_CATES:-}
 ```
 
-- [ ] **Step 10: .env.example 新增推荐配置段**
+- [x] **Step 10: .env.example 新增推荐配置段**
 
 文件末尾追加：
 
@@ -937,7 +937,7 @@ MINI_SPREAD_RECOMMEND_VALID_CATES=travel
 
 **注意：本项目禁止读写 `.env`。改完后在汇报中提示用户：将 `MINI_SPREAD_RECOMMEND_VALID_CATES` 同步到自己本地的 `.env`（本地联调）与 CVM 生产 `.env`。**
 
-- [ ] **Step 11: 全链路回归**
+- [x] **Step 11: 全链路回归**
 
 顺序启动两个服务（dev profile，job 用短间隔覆盖加速）：
 
@@ -952,7 +952,7 @@ curl "http://localhost:8083/api/video/recommend?page=1&size=4&visitorId=regressi
 
 预期：返回 travel 分类视频；`redis-cli GET video:feature:<id>` 与 `TTL` 正常。两服务日志无 ERROR。验证完停服务。
 
-- [ ] **Step 12: 停下汇报，等用户确认后提交**
+- [x] **Step 12: 停下汇报，等用户确认后提交**
 
 ```bash
 git add docs/design.md CLAUDE.md docker-compose.yml .env.example

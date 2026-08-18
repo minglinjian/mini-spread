@@ -15,7 +15,7 @@ public class LoginResponse {
     private Long userId;
 
     /**
-     * 模拟的 openId
+     * 微信真实 openId（服务端 jscode2session 换取）
      */
     private String openId;
 

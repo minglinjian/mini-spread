@@ -6,7 +6,7 @@ import lombok.Data;
 
 /**
  * 视频视图对象 — 返回给前端的视频数据
- * 本地路径转为完整 URL；响应含播放计数，不含 cate/keyword/tags
+ * COS Key 拼接 CDN 域名转为完整 URL；响应含播放计数，不含 cate/keyword/tags
  * （分享次数不再统计，分享归因见 t_share_log）
  */
 @Data

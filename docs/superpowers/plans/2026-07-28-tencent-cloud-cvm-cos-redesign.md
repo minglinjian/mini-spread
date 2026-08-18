@@ -1,6 +1,6 @@
 # 腾讯云 CVM + COS + CDN 迁移 实现计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 将 mini-spread 从本地 Docker 开发环境迁移到腾讯云 CVM + COS + CDN，统一配置管理
 
@@ -27,7 +27,7 @@
 **Interfaces:**
 - Produces: `CosConfig` — `@ConfigurationProperties(prefix = "mini-spread.cos")`, fields: `secretId`, `secretKey`, `region`, `bucket`, `cdnDomain` + `@Bean COSClient cosClient()`
 
-- [ ] **Step 1: 在 pom.xml 添加 COS SDK 依赖**
+- [x] **Step 1: 在 pom.xml 添加 COS SDK 依赖**
 
 In `backend/video-admin-service/pom.xml`, add inside `<dependencies>`:
 
@@ -40,12 +40,12 @@ In `backend/video-admin-service/pom.xml`, add inside `<dependencies>`:
 </dependency>
 ```
 
-- [ ] **Step 2: 验证依赖下载**
+- [x] **Step 2: 验证依赖下载**
 
 Run: `cd backend/video-admin-service && mvn dependency:resolve -q`
 Expected: BUILD SUCCESS
 
-- [ ] **Step 3: 创建 CosConfig 配置类**
+- [x] **Step 3: 创建 CosConfig 配置类**
 
 Create `backend/video-admin-service/src/main/java/com/minispread/admin/config/CosConfig.java`:
 
@@ -86,12 +86,12 @@ public class CosConfig {
 }
 ```
 
-- [ ] **Step 4: 编译验证**
+- [x] **Step 4: 编译验证**
 
 Run: `cd backend/video-admin-service && mvn compile -q`
 Expected: BUILD SUCCESS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add backend/video-admin-service/pom.xml backend/video-admin-service/src/main/java/com/minispread/admin/config/CosConfig.java
@@ -113,7 +113,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - Produces: `CosStorageService` — `String saveVideo(MultipartFile)`, `String saveCover(MultipartFile)`, `void delete(String key)`; 全部返回 COS key（如 `videos/uuid.mp4`）
 - Consumes: `CosConfig` (Task 1), `COSClient` (Task 1)
 
-- [ ] **Step 1: 创建 CosStorageService**
+- [x] **Step 1: 创建 CosStorageService**
 
 Create `backend/video-admin-service/src/main/java/com/minispread/admin/storage/CosStorageService.java`:
 
@@ -195,7 +195,7 @@ public class CosStorageService {
 }
 ```
 
-- [ ] **Step 2: 修改 VideoAdminServiceImpl — 替换 FileStorageService 为 CosStorageService**
+- [x] **Step 2: 修改 VideoAdminServiceImpl — 替换 FileStorageService 为 CosStorageService**
 
 In `backend/video-admin-service/src/main/java/com/minispread/admin/service/impl/VideoAdminServiceImpl.java`:
 
@@ -349,21 +349,21 @@ import com.qcloud.cos.model.ObjectMetadata;
 import java.util.UUID;
 ```
 
-- [ ] **Step 3: 编译验证**
+- [x] **Step 3: 编译验证**
 
 Run: `cd backend/video-admin-service && mvn compile -q`
 Expected: BUILD SUCCESS
 
-- [ ] **Step 4: 删除 FileStorageService**
+- [x] **Step 4: 删除 FileStorageService**
 
 Run: `rm backend/video-admin-service/src/main/java/com/minispread/admin/storage/FileStorageService.java`
 
-- [ ] **Step 5: 编译验证（确认删除后无报错）**
+- [x] **Step 5: 编译验证（确认删除后无报错）**
 
 Run: `cd backend/video-admin-service && mvn compile -q`
 Expected: BUILD SUCCESS
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add backend/video-admin-service/src/main/java/com/minispread/admin/storage/CosStorageService.java
@@ -382,7 +382,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - Modify: `backend/video-admin-service/src/main/java/com/minispread/admin/config/WebMvcConfig.java`
 - Modify: `backend/video-admin-service/src/main/java/com/minispread/admin/entity/Video.java`
 
-- [ ] **Step 1: 删除 WebMvcConfig 中 uploadPath 字段和 addResourceHandlers**
+- [x] **Step 1: 删除 WebMvcConfig 中 uploadPath 字段和 addResourceHandlers**
 
 In `WebMvcConfig.java`:
 
@@ -412,7 +412,7 @@ registry.addMapping("/uploads/**")
         .allowedHeaders("*");
 ```
 
-- [ ] **Step 2: 更新 Entity 注释**
+- [x] **Step 2: 更新 Entity 注释**
 
 In `Video.java`, update `coverPath` and `filePath` comments (lines 31, 36):
 
@@ -428,12 +428,12 @@ private String coverPath;
 private String filePath;
 ```
 
-- [ ] **Step 3: 编译验证**
+- [x] **Step 3: 编译验证**
 
 Run: `cd backend/video-admin-service && mvn compile -q`
 Expected: BUILD SUCCESS
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add backend/video-admin-service/src/main/java/com/minispread/admin/config/WebMvcConfig.java backend/video-admin-service/src/main/java/com/minispread/admin/entity/Video.java
@@ -451,7 +451,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - Create: `backend/video-admin-service/src/main/resources/application-dev.yml`
 - Create: `backend/video-admin-service/src/main/resources/application-prod.yml`
 
-- [ ] **Step 1: 重写 application.yml（公共配置，dev 默认值）**
+- [x] **Step 1: 重写 application.yml（公共配置，dev 默认值）**
 
 Replace `backend/video-admin-service/src/main/resources/application.yml`:
 
@@ -505,7 +505,7 @@ logging:
     com.minispread: debug
 ```
 
-- [ ] **Step 2: 创建 application-dev.yml**
+- [x] **Step 2: 创建 application-dev.yml**
 
 Create `backend/video-admin-service/src/main/resources/application-dev.yml`:
 
@@ -519,7 +519,7 @@ mini-spread:
     cdn-domain: https://mini-spread-dev-1250000000.cos.ap-guangzhou.myqcloud.com
 ```
 
-- [ ] **Step 3: 创建 application-prod.yml**
+- [x] **Step 3: 创建 application-prod.yml**
 
 Create `backend/video-admin-service/src/main/resources/application-prod.yml`:
 
@@ -537,12 +537,12 @@ spring:
     url: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE}?useSSL=true&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
 ```
 
-- [ ] **Step 4: 编译验证**
+- [x] **Step 4: 编译验证**
 
 Run: `cd backend/video-admin-service && mvn compile -q`
 Expected: BUILD SUCCESS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add backend/video-admin-service/src/main/resources/application.yml backend/video-admin-service/src/main/resources/application-dev.yml backend/video-admin-service/src/main/resources/application-prod.yml
@@ -562,7 +562,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - Create: `backend/video-recommend-service/src/main/resources/application-dev.yml`
 - Create: `backend/video-recommend-service/src/main/resources/application-prod.yml`
 
-- [ ] **Step 1: 修改 VideoVO.from — 参数从 adminBaseUrl 改为 cdnDomain**
+- [x] **Step 1: 修改 VideoVO.from — 参数从 adminBaseUrl 改为 cdnDomain**
 
 In `VideoVO.java`, replace the `from` method (lines 28-39):
 
@@ -585,7 +585,7 @@ public static VideoVO from(Video video, String cdnDomain) {
 }
 ```
 
-- [ ] **Step 2: 修改 RecommendServiceImpl — 配置项改名**
+- [x] **Step 2: 修改 RecommendServiceImpl — 配置项改名**
 
 In `RecommendServiceImpl.java`, replace the field (lines 33-34):
 
@@ -604,7 +604,7 @@ Replace all `adminBaseUrl` references with `cdnDomain` (lines 59, 91):
 .map(v -> VideoVO.from(v, cdnDomain))
 ```
 
-- [ ] **Step 3: 重写 application.yml（公共配置）**
+- [x] **Step 3: 重写 application.yml（公共配置）**
 
 Replace `backend/video-recommend-service/src/main/resources/application.yml`:
 
@@ -654,7 +654,7 @@ logging:
     com.minispread: debug
 ```
 
-- [ ] **Step 4: 创建 application-dev.yml + application-prod.yml**
+- [x] **Step 4: 创建 application-dev.yml + application-prod.yml**
 
 Create `backend/video-recommend-service/src/main/resources/application-dev.yml`:
 
@@ -674,12 +674,12 @@ spring:
     url: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE}?useSSL=true&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
 ```
 
-- [ ] **Step 5: 编译验证**
+- [x] **Step 5: 编译验证**
 
 Run: `cd backend/video-recommend-service && mvn compile -q`
 Expected: BUILD SUCCESS
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add backend/video-recommend-service/
@@ -700,7 +700,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - Create: `backend/log-service/src/main/resources/application-dev.yml`
 - Create: `backend/log-service/src/main/resources/application-prod.yml`
 
-- [ ] **Step 1: 重写 user-service application.yml**
+- [x] **Step 1: 重写 user-service application.yml**
 
 Replace `backend/user-service/src/main/resources/application.yml`:
 
@@ -732,7 +732,7 @@ logging:
     com.minispread: debug
 ```
 
-- [ ] **Step 2: 创建 user-service application-dev.yml**
+- [x] **Step 2: 创建 user-service application-dev.yml**
 
 Create `backend/user-service/src/main/resources/application-dev.yml`:
 
@@ -740,7 +740,7 @@ Create `backend/user-service/src/main/resources/application-dev.yml`:
 # 开发环境使用 application.yml 中的默认值，无需覆盖
 ```
 
-- [ ] **Step 3: 创建 user-service application-prod.yml**
+- [x] **Step 3: 创建 user-service application-prod.yml**
 
 Create `backend/user-service/src/main/resources/application-prod.yml`:
 
@@ -750,7 +750,7 @@ spring:
     url: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE}?useSSL=true&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
 ```
 
-- [ ] **Step 4: 重写 log-service application.yml**
+- [x] **Step 4: 重写 log-service application.yml**
 
 Replace `backend/log-service/src/main/resources/application.yml`:
 
@@ -782,7 +782,7 @@ logging:
     com.minispread: debug
 ```
 
-- [ ] **Step 5: 创建 log-service application-dev.yml + application-prod.yml**
+- [x] **Step 5: 创建 log-service application-dev.yml + application-prod.yml**
 
 Create `backend/log-service/src/main/resources/application-dev.yml`:
 
@@ -798,7 +798,7 @@ spring:
     url: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE}?useSSL=true&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
 ```
 
-- [ ] **Step 6: 编译验证两个服务**
+- [x] **Step 6: 编译验证两个服务**
 
 ```bash
 cd backend/user-service && mvn compile -q
@@ -807,7 +807,7 @@ cd ../log-service && mvn compile -q
 
 Expected: both BUILD SUCCESS
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add backend/user-service/src/main/resources/ backend/log-service/src/main/resources/
@@ -823,7 +823,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 **Files:**
 - Modify: `docker-compose.yml`
 
-- [ ] **Step 1: 重写 docker-compose.yml**
+- [x] **Step 1: 重写 docker-compose.yml**
 
 Replace `docker-compose.yml`:
 
@@ -955,7 +955,7 @@ networks:
     driver: bridge
 ```
 
-- [ ] **Step 2: Commit**
+- [x] **Step 2: Commit**
 
 ```bash
 git add docker-compose.yml
@@ -972,7 +972,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - Create: `config/nginx.conf`
 - Create: `.env.example`
 
-- [ ] **Step 1: 创建 Nginx 配置文件**
+- [x] **Step 1: 创建 Nginx 配置文件**
 
 Create `config/nginx.conf`:
 
@@ -1035,7 +1035,7 @@ server {
 }
 ```
 
-- [ ] **Step 2: 创建 .env.example 模板**
+- [x] **Step 2: 创建 .env.example 模板**
 
 Create `.env.example`:
 
@@ -1070,7 +1070,7 @@ ADMIN_PASSWORD=change_me
 JWT_SECRET=change_me_mini_spread_jwt_secret
 ```
 
-- [ ] **Step 3: 确保 .env 已在 .gitignore**
+- [x] **Step 3: 确保 .env 已在 .gitignore**
 
 Verify that `.gitignore` contains `.env`. Check with:
 
@@ -1078,7 +1078,7 @@ Verify that `.gitignore` contains `.env`. Check with:
 grep -q '\.env' .gitignore || echo '.env' >> .gitignore
 ```
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add config/nginx.conf .env.example .gitignore
@@ -1098,7 +1098,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - Modify: `frontends/wechat-app/app.js`
 - Modify: `frontends/wechat-app/pages/index/index.js`
 
-- [ ] **Step 1: 重写 config.js**
+- [x] **Step 1: 重写 config.js**
 
 Replace `frontends/wechat-app/config.js`:
 
@@ -1122,7 +1122,7 @@ module.exports = {
 
 > **注**：`baseUrl` 默认值沿用当前局域网 IP:8082 以保持本地调试兼容性。部署到 CVM 后改为 `https://api.example.com`。
 
-- [ ] **Step 2: 重写 api.js — 简化为统一 baseUrl**
+- [x] **Step 2: 重写 api.js — 简化为统一 baseUrl**
 
 Replace `frontends/wechat-app/utils/api.js`:
 
@@ -1173,7 +1173,7 @@ function call(method, path, data) {
 module.exports = { call }
 ```
 
-- [ ] **Step 3: 更新 reporter.js — 适配新的 api 接口**
+- [x] **Step 3: 更新 reporter.js — 适配新的 api 接口**
 
 Replace `frontends/wechat-app/utils/reporter.js`:
 
@@ -1218,7 +1218,7 @@ function report(userId, videoId, action) {
 module.exports = { report }
 ```
 
-- [ ] **Step 4: 更新 app.js — api.callUser → api.call**
+- [x] **Step 4: 更新 app.js — api.callUser → api.call**
 
 In `frontends/wechat-app/app.js`, replace line 47:
 
@@ -1229,7 +1229,7 @@ api.callUser('POST', '/api/user/login', { code })
 api.call('POST', '/api/user/login', { code })
 ```
 
-- [ ] **Step 5: 更新 pages/index/index.js — api.callRecommend → api.call**
+- [x] **Step 5: 更新 pages/index/index.js — api.callRecommend → api.call**
 
 In `frontends/wechat-app/pages/index/index.js`, replace line 82-83:
 
@@ -1257,7 +1257,7 @@ api.call('GET',
 )
 ```
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add frontends/wechat-app/config.js frontends/wechat-app/utils/api.js frontends/wechat-app/utils/reporter.js frontends/wechat-app/app.js frontends/wechat-app/pages/index/index.js
@@ -1273,7 +1273,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 **Files:**
 - (None — verification only)
 
-- [ ] **Step 1: 全量 Maven 编译**
+- [x] **Step 1: 全量 Maven 编译**
 
 ```bash
 cd backend/user-service && mvn compile -q
@@ -1284,7 +1284,7 @@ cd ../log-service && mvn compile -q
 
 Expected: all 4 BUILD SUCCESS
 
-- [ ] **Step 2: 检查是否还有引用旧配置的代码**
+- [x] **Step 2: 检查是否还有引用旧配置的代码**
 
 ```bash
 grep -rn "adminBaseUrl\|ADMIN_BASE_URL\|mini-spread.upload\|mini-spread.admin.base-url\|callUser\|callAdmin\|callRecommend\|callLog" backend/ frontends/ --include="*.java" --include="*.js" --include="*.yml" --include="*.yaml" 2>/dev/null || true
@@ -1292,7 +1292,7 @@ grep -rn "adminBaseUrl\|ADMIN_BASE_URL\|mini-spread.upload\|mini-spread.admin.ba
 
 Expected: no results (or only in git-tracked files from commits, not working tree)
 
-- [ ] **Step 3: Commit (if any cleanup needed)**
+- [x] **Step 3: Commit (if any cleanup needed)**
 
 ```bash
 git add -A

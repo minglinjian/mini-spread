@@ -12,9 +12,10 @@ public interface RecommendService {
     /**
      * 获取个性化推荐视频列表
      *
-     * 两步流水线:
-     * ① 召回（只读 Redis）: 召回策略 → 过滤去重数据（user/visitor × exposure/history 并发读取合并）→ 分页
-     * ② 补全（读 MySQL）:   按 ID 查询视频信息
+     * 三步流水线:
+     * ① 召回（只读 Redis）: 召回策略 → 过滤去重数据（user/visitor × exposure/history 并发读取合并）
+     * ② 特征过滤（只读 Redis）: 分批 MGET video:feature:{id} 按 cate 白名单过滤（fail-closed）
+     * ③ 补全（读 MySQL）:   按 ID 查询视频信息
      *
      * @param userId    用户ID
      * @param page      页码

@@ -61,11 +61,6 @@ export function normalizePath(p: string): string {
   return p.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
-/** 判断是否为 HTTP(S) 地址 */
-export function isHttpUrl(p: string): boolean {
-  return p.startsWith('http://') || p.startsWith('https://');
-}
-
 /**
  * 从文件夹文件 Map（key 为 webkitRelativePath 归一化结果）中查找文件
  * 找不到返回 undefined

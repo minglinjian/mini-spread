@@ -6,7 +6,9 @@
 -->
 <view class="action-bar">
   <!-- 分享（open-type="share" 触发页面 onShareAppMessage） -->
-  <button class="action-item" open-type="share">
-    <view class="icon-share"></view>
+  <button class="action-item" hover-class="action-item-hover" open-type="share">
+    <!-- 分享图标: assets/icons/share.svg 的 base64 内联（小程序 image 加载本地 SVG 路径部分环境不渲染，改图标后需重新编码该文件内容） -->
+    <image class="icon-share" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48ZyBpZD0iY3Rhc2hhcmUtMSI+PHBhdGggaWQ9ImZpbGwxIiBkPSJNMTIuNSA0TDIyIDEyTDEyLjUgMjBWMTQuOUM3LjUgMTQuOSA0IDE2LjUgMS41IDIwQzIuNSAxNSA1LjUgMTAgMTIuNSA5TDEyLjUgNFoiIGZpbGw9InRyYW5zcGFyZW50IiBtYXNrPSJ1cmwoI3QtaWNvbi1zaGFyZS0xLWZpbGwtb3ZlcmxhcC0wKSIvPjxwYXRoIGlkPSJzdHJva2UxIiBkPSJNMTIuNSA0TDIyIDEyTDEyLjUgMjBWMTQuOUM3LjUgMTQuOSA0IDE2LjUgMS41IDIwQzIuNSAxNSA1LjUgMTAgMTIuNSA5TDEyLjUgNFoiIHN0cm9rZS1saW5lY2FwPSJzcXVhcmUiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlPSIjZmZmZmZmIi8+PC9nPjwvc3ZnPg==" mode="aspectFit" />
+    <text class="action-label">分享</text>
   </button>
 </view>

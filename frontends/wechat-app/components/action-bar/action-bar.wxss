@@ -1,23 +1,31 @@
 /**
  * action-bar 样式
- * 抖音式: 无衬底白色描边 SVG 图标（URL 编码 data-URI 内联）
- * 定位: 悬浮画面右侧，底部与左下标题区对齐、位于进度条上方
+ * 微信式: 微信转发图标（assets/icons/share.svg）+「分享」文字标签
+ * 定位: 悬浮画面右侧，距右 15rpx；
+ *       图标底边与标题底边对齐（同为 108rpx + 安全区，在 72rpx 基础上上移 50%），
+ *       下方标签占 8rpx 间距 + 20rpx 字高，故容器 bottom 为 80rpx（108-28），
+ *       标签底边与进度条可视线条（热区 36~84，线约 60rpx）保持约 20rpx 间距
  */
 .action-bar {
   position: absolute;
-  right: 16rpx;
-  bottom: calc(108rpx + env(safe-area-inset-bottom));
+  right: 15rpx;
+  bottom: calc(80rpx + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   align-items: center;
   z-index: 30;
 }
 
-/* 单个操作项（button 重置: 去掉默认边框/背景/内边距/after 边框，外观与原来 view 一致） */
-.action-item {
+/* 单个操作项（button 重置: 去掉默认边框/背景/内边距/after 边框，外观与原来 view 一致）
+   注意: 必须用 .action-bar .action-item 双类提升优先级 —— button 是原生组件，
+   框架默认样式（button:not([size=mini]) 固定 width 184px 等）特异性高于单类选择器，
+   宽度不重置会让 button 撑出隐形宽盒子，分享图标居中在盒子里、贴不到屏幕右缘 */
+.action-bar .action-item {
   display: flex;
   flex-direction: column;
   align-items: center;
+  width: auto;
+  min-width: auto;
   padding: 0;
   margin: 0;
   background: transparent;
@@ -27,15 +35,28 @@
 }
 
 /* button 默认的 ::after 边框清除 */
-.action-item::after {
+.action-bar .action-item::after {
   border: none;
 }
 
-/* 分享: 白色描边弧形箭头（无激活态，SVG data-URI 内联） */
+/* 分享: 微信转发图标（assets/icons/share.svg 的 base64 内联，白色描边；
+   svg 文件保留为编码源文件，已通过 project.config.json packOptions 排除出包） */
 .icon-share {
-  width: 48rpx;
-  height: 48rpx;
-  background-repeat: no-repeat;
-  background-size: 100% 100%;
-  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Cpath%20d='M12%2031%20C14%2019%2022%2013%2034%2012%20M26.27%209.93%20L34%2012%20L31.93%204.27'%20fill='none'%20stroke='%23ffffff'%20stroke-width='3'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
+  display: block;
+  width: 56rpx;
+  height: 56rpx;
+}
+
+/* 按压态: 半透明（替代 button 默认灰色高亮） */
+.action-item-hover {
+  opacity: 0.6;
+}
+
+/* 「分享」文字标签 */
+.action-label {
+  margin-top: 8rpx;
+  color: #ffffff;
+  font-size: 20rpx;
+  line-height: 1;
+  text-shadow: 0 2rpx 4rpx rgba(0, 0, 0, 0.4);
 }

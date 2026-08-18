@@ -103,7 +103,7 @@ Node.js ≥ 20.19（Vite 8 要求）。
 | `user:history:{uid}` / `visitor:history:{vid}` | recommend | recommend | 下发去重 ZSet（上限 200，TTL 30 分钟） |
 
 - 有 userId 用 `user:` key，否则用 `visitor:` key；同一事件只写一个 key。
-- 共享表：`t_user`（user-service）、`t_video_info`（admin-service 写入 / recommend 只读）+ `t_video_stat`（job-service 写入 / recommend 只读）、`t_login_log` / `t_video_action_log`（log-service）。
+- 共享表：`t_user`（user-service）、`t_video_info`（admin-service 写入 / recommend 只读）+ `t_video_stat`（job-service 写入 / recommend 只读）、`t_login_log` / `t_video_action_log` / `t_share_log` / `t_share_click_log`（log-service）。
 - job-service 默认每 5 分钟（`job.aggregate.interval-ms` 可配置）对 `t_video_action_log` **全量重算**计数 → upsert `t_video_stat` → JOIN `t_video_info` 重建 `video:popular`。
 
 ### 两条核心数据流
@@ -116,7 +116,7 @@ Node.js ≥ 20.19（Vite 8 要求）。
 ### 文档
 
 - `docs/design.md` 是唯一"当前设计态"的总设计文档，架构变化后更新它；过程性 spec/plan 写入 `docs/superpowers/{specs,plans}/` 按 `YYYY-MM-DD-<topic>.md` 归档，**不要**合并回 design.md。
-- `docs/superpowers/` 下最早的 spec（2026-07-03）描述的是已被取代的旧设计（4 服务 + 本地文件存储），以 design.md 为准。
+- `docs/superpowers/` 为过程性归档（已落地设计的历史记录，状态已标注「已实现」），一律以 design.md 为准；已作废的旧设计归档已删除。
 
 ### 密钥与环境变量
 
@@ -133,12 +133,12 @@ Node.js ≥ 20.19（Vite 8 要求）。
 
 ### 业务规则要点
 
-- 统一响应 envelope `{code, data}`；业务错误也返回 HTTP 200 + 非 200 code（小程序 `utils/api.js` 只认 `statusCode===200 && code===200`）。
+- 统一响应 envelope `{code, data}`；业务错误也返回 HTTP 200 + 非 200 code（小程序 `utils/api.js` 只认 `statusCode===200 && code===200`）。例外：管理端登录失败返回 HTTP 401（管理后台 Axios 拦截器按 401 跳登录，有意为之）。
 - 推荐接口 `page` 参数**不参与分页切片**（feed 语义靠 exposure/history 去重），仅回显并记录会话请求次数，为后续内容打散/多样性策略预留 —— 不要当"无用参数"清理。
-- `t_video_info.status`：1 已发布 / 0 未上架（上传默认 0，人工审核后手动发布；下架即置 0）；动作枚举 `exposure/play/share/click`（另有 `login` 用于登录日志表）。
+- `t_video_info.status`：1 已发布 / 0 未上架（上传默认 0，人工审核后手动发布；下架即置 0）；动作枚举 `exposure/play/click`（另有 `login` 用于登录日志表；`share` 已废弃无生产者，枚举保留仅兼容历史数据）。
 - 管理后台：JWT 24h 过期、单管理员账号（来自 `.env`）；批量上传 CSV 为 UTF-8/逗号分隔/无表头/6 列（标题,分类,关键词,标签,封面,视频），COS 上传成功后才写库、失败清理已传对象（防孤儿文件）；cate 为分类 ID（离线映射，后端不做校验）；视频 ≤100MB、封面 ≤5MB（Nginx `client_max_body_size 100m`）。
 - 小程序端：visitorId 为 BASE62 12 位随机串（本地 Storage），userId 优先、visitorId 兜底；请求统一走 `utils/api.js`（自动附带 visitorId）。
 
 ### 现状
 
-- 全仓库**没有任何自动化测试**（无测试目录、Docker 构建 `-DskipTests`、管理后台 vitest 仅有依赖未使用）。新增测试属于引入新实践，先与用户确认。
+- 全仓库**没有任何自动化测试**（无测试目录、Docker 构建 `-DskipTests`）。新增测试属于引入新实践，先与用户确认。

@@ -1,7 +1,7 @@
 # 移除点赞/收藏功能方案
 
 - 日期：2026-08-17
-- 状态：已与用户确认，待实现
+- 状态：已实现（2026-08-18 归档标注）
 - 范围：小程序 action-bar + reporter 注释、schema.sql、job-service、video-recommend-service、log-service 注释、docs/design.md、生产 CVM DDL 待办
 
 ## 1. 背景与目标

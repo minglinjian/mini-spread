@@ -21,7 +21,7 @@ public class User {
     private Long id;
 
     /**
-     * 微信 openId，学习项目模拟生成
+     * 微信 openId（服务端 jscode2session 换取的真实 openId）
      */
     private String openId;
 
