@@ -7,9 +7,9 @@
  * - 滑动曝光上报
  * - 播放/点击事件上报
  *
- * userId 获取由 app.js 状态机负责（快速获取 → 30s 轮询 → onShow 补偿），
- * 页面不参与: 无 userId 也加载推荐（仅 visitorId 去重），
- * 每次加载实时读最新 userId，迟到登录不打扰当前列表。
+ * userId 获取由 app.js 状态机负责（每次打开走一遍: 缓存恢复 / 尝试获取 /
+ * visitorId 兜底 / 拦截 + 手动重试），页面不参与: 无 userId 也加载推荐（仅
+ * visitorId 去重），每次加载实时读最新 userId，迟到获取不打扰当前列表。
  */
 const api = require('../../utils/api')
 const reporter = require('../../utils/reporter')
@@ -37,13 +37,23 @@ Page({
     /** 无身份拦截态（userId 与 visitorId 皆无时由 app 通知进入） */
     loginBlocked: false,
 
+    /** 永久拦截态（手动重试耗尽，按钮置灰） */
+    blockedPermanently: false,
+
     /** 用户ID（每次加载时实时同步，visitorId 模式下为 null） */
     userId: null
   },
 
   onLoad() {
-    // 请求代次：用于丢弃过期响应（登录补偿重载会使在途请求失效）
+    // 请求代次：用于丢弃过期响应（拦截解锁后的补偿重载会使在途请求失效）
     this._requestSeq = 0
+
+    // 同步 app 侧拦截状态（极端时序下通知可能先于页面就绪）
+    const app = getApp()
+    this.setData({
+      loginBlocked: app.globalData.loginBlocked,
+      blockedPermanently: app.globalData.blockedPermanently
+    })
 
     // 无 userId 也加载（visitorId 模式），userId 获取交给 app.js 状态机
     this.loadVideos()
@@ -53,21 +63,28 @@ Page({
    * app 通知: 进入无身份拦截态（userId 与 visitorId 都没有）
    */
   onLoginBlocked() {
-    this.setData({ loginBlocked: true })
+    this.setData({ loginBlocked: true, blockedPermanently: false })
   },
 
   /**
-   * app 通知: 登录成功或回落 visitorId 模式，解锁拦截态
+   * app 通知: 手动重试次数耗尽，本次打开永久拦截（按钮置灰）
+   */
+  onLoginBlockedPermanently() {
+    this.setData({ blockedPermanently: true })
+  },
+
+  /**
+   * app 通知: 获取 userId 成功或回落 visitorId 模式，解锁拦截态
    */
   onLoginReady() {
-    this.setData({ loginBlocked: false })
+    this.setData({ loginBlocked: false, blockedPermanently: false })
     if (!this.data.videos.length) {
       this.loadVideos()
     }
   },
 
   /**
-   * 拦截态点击"重新登录" — 交给 app 重试（重试 visitorId 生成 + 快速链路）
+   * 拦截态点击"再试一次" — 交给 app 重走完整登录链路（手动重试计数在 app 侧）
    */
   onRetryLogin() {
     getApp().retryLogin()
@@ -97,11 +114,11 @@ Page({
     const page = this.data.page
     const url = this.buildRecommendUrl(page)
 
-    // 请求代次：响应回来时若期间已有更新的请求（如登录补偿重载），丢弃本次响应
+    // 请求代次：响应回来时若期间已有更新的请求（如拦截解锁后的补偿重载），丢弃本次响应
     const seq = ++this._requestSeq
 
     api.call('GET', url).then(data => {
-      // 过期响应：期间发生过登录补偿重载等更新请求，直接丢弃
+      // 过期响应：期间发生过拦截解锁后的补偿重载等更新请求，直接丢弃
       if (seq !== this._requestSeq) {
         this.setData({ loadingMore: false })
         return

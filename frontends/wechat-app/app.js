@@ -1,28 +1,23 @@
 /**
  * 微信小程序入口
  *
- * userId 获取状态机（3 态 + 拦截分支）:
- *   USER_ID_EXISTS — 终态: 已获取 userId，永久停止轮询
- *   ANONYMOUS      — visitorId 模式: userId=null，正常刷视频（推荐仅靠 visitorId 去重）
- *   POLLING        — 前台每 pollIntervalMs(30s) 单次尝试获取
- *   LOGIN_BLOCKED  — 拦截态: userId 与 visitorId 皆无 → 不轮询，页面提示"重新登录"
+ * 身份获取状态机（4 态，每次打开走一遍）:
+ *   LOGGED_IN          — 终态: 已拿到 userId（缓存恢复或网络获取成功）
+ *   VISITOR            — 终态: userId 无但有 visitorId，正常刷视频（推荐仅靠 visitorId 去重）
+ *   BLOCKED            — 拦截态: 两者皆无，可手动重试（≤ manualRetryLimit 轮）
+ *   BLOCKED_PERMANENT  — 永久拦截态: 手动重试耗尽，本次打开不再尝试（下次打开重置）
  *
- * 启动流程:
- * 1. await visitor.ensureVisitorId() — 顺序等待访客ID就绪；生成失败 → visitorId 为空，继续启动
- * 2. 查缓存 userId → 命中直接恢复（终态，不产生登录日志）；未命中走快速获取链路
- * 3. 快速获取: 单飞 attemptLogin()（在途请求复用同一个 Promise），
- *    最多 1 + loginRetryCount 次（微信 code 一次性，每次重试前重新 wx.login）
- * 4. 耗尽仍失败 → 有 visitorId: 静默进入 visitorId 模式 + ensurePolling() 启动 30s 轮询
- *                两者皆无: blockForLogin() 拦截（不启动轮询），页面提示"重新登录"
+ * 启动流程（onLaunch → runLoginFlow）:
+ * 1. 查缓存 userId → 命中直接恢复（不发请求、不产生登录日志）→ LOGGED_IN
+ * 2. 未命中 → 串行尝试获取 userId，最多 loginAttempts 次
+ *    （code 一次性，每次重试前重新 wx.login）
+ * 3. 均失败 → 获取 visitorId（先查缓存，没有再生成）
+ *    有 → VISITOR；无 → BLOCKED
  *
- * 生命周期:
- *   onHide: 清轮询定时器（视频业务不受影响，不再请求 userId）
- *   onShow: 有 userId → 不动；无 userId → 立即尝试 1 次（补偿，不等 30s 定时器）
- *           失败 → 有 visitorId 则 ensurePolling()（幂等: 已有定时器则不动）
- *                  两者皆无则 blockForLogin() 拦截
+ * 拦截态「再试一次」（retryLogin）: 重走 runLoginFlow 完整链路（防重入）
+ *   手动重试失败轮数 ≥ manualRetryLimit → BLOCKED_PERMANENT（按钮置灰，本次打开不再响应）
  *
- * 拦截态"重新登录"（retryLogin）: 先重试 visitor.ensureVisitorId()（可能瞬时失败），再走快速链路
- *   成功 → saveUserId 解锁；失败但 visitorId 恢复 → 回落 visitorId 模式 + 轮询；仍皆无 → 保持拦截
+ * 已删除: 30s 轮询、onShow 补偿（onHide/onShow 钩子整体移除）
  */
 const config = require('./config')
 const api = require('./utils/api')
@@ -32,66 +27,91 @@ const visitor = require('./utils/visitor')
 App({
   globalData: {
     userId: null,
-    loginBlocked: false,  // 无身份拦截态: userId 与 visitorId 皆无
+    loginBlocked: false,       // 拦截态: userId 与 visitorId 皆无
+    blockedPermanently: false, // 永久拦截态: 手动重试耗尽（按钮置灰）
     baseUrl: null  // 各服务地址见 config.js
   },
 
-  _pollTimer: null,     // userId 轮询定时器（onHide 清除）
-  _loginPromise: null,  // 单飞: 在途登录请求复用同一个 Promise
+  _manualRetriesUsed: 0,  // 手动重试失败轮数（每次冷启动重置）
+  _loginRunning: false,   // 链路运行中标志（防按钮连点重入）
 
-  async onLaunch() {
-    // 顺序等待访客ID就绪；生成失败 → visitorId 为空，业务不受影响
-    await visitor.ensureVisitorId()
-    this.afterVisitorReady()
+  onLaunch() {
+    this.runLoginFlow(false)
   },
 
   /**
-   * 访客ID就绪后的启动流程: 恢复缓存 userId 或走快速获取链路
+   * 统一登录链路（启动自动流程与拦截态手动重试共用）
+   * @param {boolean} isManualRetry 是否手动重试（拦截态「再试一次」）
    */
-  afterVisitorReady() {
-    // 先从本地缓存获取 userId（避免重复登录，不产生登录日志）
-    const cachedUserId = wx.getStorageSync('userId')
-    if (cachedUserId) {
-      this.globalData.userId = cachedUserId
-      console.log('从缓存恢复 userId:', cachedUserId)
-      return
-    }
-
-    this.quickLogin()
-  },
-
-  /**
-   * 快速获取链路: 单飞 attemptLogin()，最多 1 + loginRetryCount 次
-   * 耗尽 → 有 visitorId 进入 visitorId 模式 + 轮询；两者皆无 → 拦截
-   */
-  async quickLogin() {
-    const maxAttempts = 1 + (config.loginRetryCount || 0)
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        await this.attemptLogin()
-        return  // 成功已在 attemptLogin 内部 saveUserId
-      } catch (err) {
-        console.warn('快速获取失败 (' + attempt + '/' + maxAttempts + '):', err)
+  async runLoginFlow(isManualRetry) {
+    // 防重入: 链路运行中忽略再次触发（按钮连点）
+    if (this._loginRunning) return
+    this._loginRunning = true
+    try {
+      // ① 查缓存 userId: 命中直接恢复（跳过网络获取，不产生登录日志）
+      const cachedUserId = wx.getStorageSync('userId')
+      if (cachedUserId) {
+        this.globalData.userId = cachedUserId
+        this._clearBlock()
+        console.log('从缓存恢复 userId:', cachedUserId)
+        this._notifyPage('onLoginReady')
+        return
       }
-    }
 
-    // 耗尽 → 有 visitorId 进入 visitorId 模式 + 轮询；两者皆无 → 拦截（不启动轮询）
-    if (!visitor.getVisitorId()) {
-      this.blockForLogin()
-      return
-    }
+      // ② 串行尝试获取 userId，最多 loginAttempts 次
+      const maxAttempts = config.loginAttempts || 2
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          await this.attemptLogin()
+          return  // 成功已在 attemptLogin 内部 saveUserId
+        } catch (err) {
+          console.warn('获取 userId 失败 (' + attempt + '/' + maxAttempts + '):', err)
+        }
+      }
 
-    this.globalData.loginBlocked = false
-    this.ensurePolling()
-    this._notifyPage('onLoginReady')  // 从拦截态回落 visitorId 模式时解锁页面
+      // ③ 均失败 → 获取 visitorId（先查缓存，没有再生成）
+      const visitorId = await visitor.ensureVisitorId()
+      if (visitorId) {
+        // VISITOR 模式: 本次打开不再尝试获取 userId
+        this._clearBlock()
+        console.log('进入 visitorId 模式:', visitorId)
+        this._notifyPage('onLoginReady')
+        return
+      }
+
+      // 两者皆无 → 拦截（手动重试计数在 blockForLogin 内处理）
+      this.blockForLogin(isManualRetry)
+    } finally {
+      this._loginRunning = false
+    }
   },
 
   /**
-   * 无身份拦截: userId 与 visitorId 都没有 → 不启动轮询，通知页面提示重新登录
+   * 拦截态「再试一次」: 重走完整登录链路（含缓存复查、visitorId 重试生成）
+   * 手动重试失败轮数 ≥ manualRetryLimit 后按钮置灰，本次打开不再响应
    */
-  blockForLogin() {
-    if (this.globalData.loginBlocked) return
+  retryLogin() {
+    this.runLoginFlow(true)
+  },
+
+  /**
+   * 无身份拦截: userId 与 visitorId 都没有
+   * isManualRetry=true 手动重试失败 → 计数 +1；false 启动自动流程 → 计数清零
+   * 计数 ≥ manualRetryLimit → 永久拦截（按钮置灰），本次打开不再响应
+   */
+  blockForLogin(isManualRetry) {
+    this._manualRetriesUsed = isManualRetry ? this._manualRetriesUsed + 1 : 0
+
+    if (this._manualRetriesUsed >= (config.manualRetryLimit || 2)) {
+      this.globalData.loginBlocked = true
+      this.globalData.blockedPermanently = true
+      console.warn('手动重试次数耗尽，本次打开永久拦截')
+      this._notifyPage('onLoginBlockedPermanently')
+      return
+    }
+
+    this.globalData.blockedPermanently = false
+    if (this.globalData.loginBlocked) return  // 重复拦截: 页面状态已就绪，无需再通知
 
     this.globalData.loginBlocked = true
     console.warn('userId 与 visitorId 均获取失败，进入拦截态')
@@ -99,11 +119,11 @@ App({
   },
 
   /**
-   * 拦截态"重新登录": 先重试 visitorId 生成（可能上次瞬时失败），再走快速链路
+   * 解除拦截态（缓存恢复 / visitorId 模式 / 获取 userId 成功共用）
    */
-  async retryLogin() {
-    await visitor.ensureVisitorId()
-    this.quickLogin()
+  _clearBlock() {
+    this.globalData.loginBlocked = false
+    this.globalData.blockedPermanently = false
   },
 
   /**
@@ -118,18 +138,11 @@ App({
   },
 
   /**
-   * 单次登录尝试（单飞）: 在途请求复用同一个 Promise，不并发
-   * wx.login 拿一次性 code → POST /api/user/login
+   * 单次获取 userId: wx.login 拿一次性 code → POST /api/user/login
    * @returns {Promise<number>} 成功返回 userId
    */
   attemptLogin() {
-    // 已拿到 userId（如 onShow 补偿先于快速链路成功）→ 不再发请求
-    if (this.globalData.userId) return Promise.resolve(this.globalData.userId)
-
-    // 单飞: 在途请求直接复用
-    if (this._loginPromise) return this._loginPromise
-
-    this._loginPromise = new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       wx.login({
         success: (res) => {
           if (!res.code) {
@@ -148,78 +161,21 @@ App({
         }
       })
     })
-
-    // 请求结束后释放单飞锁（无论成败），允许下一次尝试
-    this._loginPromise.then(
-      () => { this._loginPromise = null },
-      () => { this._loginPromise = null }
-    )
-
-    return this._loginPromise
   },
 
   /**
-   * 登录成功统一处理: 写 globalData + Storage + 上报 login + 停轮询
+   * 获取 userId 成功统一处理: 写 globalData + Storage + 上报 login + 解锁拦截态
    */
   saveUserId(userId, isNew) {
     this.globalData.userId = userId
-    this.globalData.loginBlocked = false
+    this._clearBlock()
     wx.setStorageSync('userId', userId)
-    console.log('登录成功: userId=' + userId + ', isNew=' + isNew)
-    this.stopPolling()
+    console.log('获取 userId 成功: userId=' + userId + ', isNew=' + isNew)
 
     // 上报登录日志（t_login_log）
     reporter.report(userId, null, 'login')
 
     // 解锁拦截态页面
     this._notifyPage('onLoginReady')
-  },
-
-  /**
-   * 启动前台轮询（幂等）: 每 pollIntervalMs 单次 attemptLogin()，失败不内部重试
-   */
-  ensurePolling() {
-    if (this._pollTimer) return
-
-    const interval = config.pollIntervalMs || 30000
-    this._pollTimer = setInterval(() => {
-      this.attemptLogin().catch(err => {
-        console.warn('轮询获取失败，等待下一周期:', err)
-      })
-    }, interval)
-  },
-
-  /**
-   * 停止轮询: onHide / 登录成功时调用
-   */
-  stopPolling() {
-    if (this._pollTimer) {
-      clearInterval(this._pollTimer)
-      this._pollTimer = null
-    }
-  },
-
-  /**
-   * 进入后台: 停止轮询（视频业务不受影响，不再请求 userId）
-   */
-  onHide() {
-    this.stopPolling()
-  },
-
-  /**
-   * 回到前台: 有 userId 不动；无 userId 立即补偿 1 次（不等 30s 定时器）
-   * 失败 → 有 visitorId 恢复轮询；两者皆无 → 拦截
-   */
-  onShow() {
-    if (this.globalData.userId) return
-
-    this.attemptLogin().catch(err => {
-      console.warn('onShow 补偿登录失败:', err)
-      if (!visitor.getVisitorId()) {
-        this.blockForLogin()   // 两者皆无 → 拦截而非轮询
-      } else {
-        this.ensurePolling()
-      }
-    })
   }
 })

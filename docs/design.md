@@ -1109,11 +1109,12 @@ module.exports = {
   baseUrl: 'https://api.example.com',
   // wx.request 超时（毫秒）
   requestTimeout: 10000,
-  // 登录失败自动重试次数（每次重试前重新 wx.login 取新 code）
-  loginRetryCount: 2,
 
-  // userId 轮询间隔（毫秒）— 快速获取失败后，前台每 30s 单次尝试获取
-  pollIntervalMs: 30000,
+  // 拿取 userId 总尝试次数（每次失败重试前重新 wx.login 取新 code）
+  loginAttempts: 2,
+
+  // 拦截态手动重试轮数上限（超过后本次打开永久拦截，下次打开重置）
+  manualRetryLimit: 2,
 
   // 推荐接口每页请求条数（feed 流分页 size）
   feedSize: 4,
@@ -1158,32 +1159,33 @@ function call(method, path, data) {
 ### app.js（启动 + 登录流程）
 
 ```js
-onLaunch (async):
-  1. await visitor.ensureVisitorId()          // 顺序等待访客ID就绪；生成失败 → visitorId 为空，继续启动
-  2. 查缓存 userId → 命中则直接恢复（跳过登录，不产生登录日志）→ 终态
-  3. 未命中 → 快速获取链路（单飞）:
-       attemptLogin(): 在途请求复用同一个 Promise，不并发
+onLaunch:
+  runLoginFlow()   // 每次打开走一遍（不再启动时先确保 visitorId）
+
+runLoginFlow()（启动与手动重试共用，防重入）:
+  1. 查缓存 userId → 命中直接恢复（跳过网络获取，不产生登录日志）→ 终态
+  2. 未命中 → 串行 attemptLogin()，最多 loginAttempts(2) 次
        wx.login → code → POST /api/user/login
        成功: 存 globalData + Storage + reporter.report(userId, null, 'login')  // 写 t_login_log
-       失败: 同步重试，最多 1 + loginRetryCount(2) = 3 次（code 一次性，每次重试重新 wx.login）
-             3 次耗尽 → 有 visitorId: 静默进入 visitorId 模式 + ensurePolling()
-                        两者皆无: blockForLogin() 拦截（不启动轮询），页面提示"重新登录"
+       失败: 继续下一次（code 一次性，每次重试重新 wx.login）
+  3. 均失败 → 获取 visitorId（先查缓存，没有再生成）
+       有 visitorId → visitorId 模式（终态: 本次打开不再尝试 userId）
+       两者皆无 → 拦截:
+         启动自动流程 → BLOCKED（手动重试计数清零），页面提示"请求异常，请稍后重试"+"再试一次"
+         手动重试   → 计数 +1；< manualRetryLimit(2) 保持 BLOCKED；
+                      ≥ manualRetryLimit(2) → BLOCKED_PERMANENT（按钮置灰，本次打开永久拦截）
 
-userId 状态机（3 态 + 拦截分支）:
-  USER_ID_EXISTS — 终态: 已获取 userId，永久停止轮询
-  ANONYMOUS      — visitorId 模式: userId=null，正常刷视频（推荐仅靠 visitorId 去重）
-  POLLING        — 前台每 pollIntervalMs(30s) 单次 attemptLogin()，失败不再内部重试
-  LOGIN_BLOCKED  — 拦截态: userId 与 visitorId 皆无 → 不轮询，页面提示"重新登录"
+userId 状态机（4 态）:
+  LOGGED_IN          — 终态: 已拿到 userId（缓存恢复或网络获取成功）
+  VISITOR            — 终态: userId 无但有 visitorId，正常刷视频（推荐仅靠 visitorId 去重）
+  BLOCKED            — 拦截态: 两者皆无，可手动重试（≤ manualRetryLimit 轮）
+  BLOCKED_PERMANENT  — 永久拦截态: 手动重试耗尽，本次打开不再尝试（下次打开重置）
 
-生命周期（App.onHide / App.onShow）:
-  onHide: 清轮询定时器（视频业务不受影响，不再请求 userId）
-  onShow: 有 userId → 不动；无 userId → 立即 attemptLogin() 一次（补偿，不等 30s 定时器）
-          失败 → 有 visitorId 则 ensurePolling()；两者皆无则 blockForLogin() 拦截
-          （ensurePolling 幂等: 已有定时器则不动）
+拦截态"再试一次"（retryLogin）: 重走 runLoginFlow 完整链路（含缓存复查、visitorId 重试生成）
+  成功 → 解锁；失败 → 计数 +1；计数耗尽 → 按钮置灰，下次冷启动重置
+  拦截态由 app 通知首页（onLoginBlocked / onLoginBlockedPermanently / onLoginReady 回调）
 
-拦截态"重新登录"（retryLogin）: 先重试 visitorId 生成，再走快速链路
-  成功 → saveUserId 解锁；失败但 visitorId 恢复 → 回落 visitorId 模式 + 轮询；仍皆无 → 保持拦截
-  拦截态由 app 通知首页（onLoginBlocked / onLoginReady 回调）
+（无 onShow 补偿、无轮询；onHide/onShow 钩子已删除）
 ```
 
 ### utils/reporter.js
@@ -1201,7 +1203,7 @@ function report(userId, videoId, action) {
 
 | 文件 | 职责 |
 |------|------|
-| `pages/index` | swiper 纵向视频流，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId（加载更多自然带上）；userId 与 visitorId 皆无时展示"重新登录"拦截视图（app 通知进入/解锁） |
+| `pages/index` | swiper 纵向视频流，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId（加载更多自然带上）；userId 与 visitorId 皆无时展示"请求异常，请稍后重试"拦截视图（"再试一次"按钮，手动重试超限后按钮置灰；app 通知进入/解锁） |
 | `components/video-card` | 播放/暂停切换（抖音式：暂停居中 ▶、点画面暂停）、封面、拖拽进度条 + 时间显示（seek）、标题两行省略 + 底部渐变遮罩 |
 | `components/action-bar` | 分享按钮（抖音式 URL 编码 SVG data-URI 弧形箭头图标 + 计数）+ 上报 |
 
@@ -1220,13 +1222,15 @@ function report(userId, videoId, action) {
 
 ```
 1. 小程序启动
-   await ensureVisitorId（首次启动生成访客ID并持久化到 Storage，BASE62 随机串；生成失败则 visitorId 为空）
-   userId 获取状态机（详见「微信小程序前端设计」章节）:
-     快速链路 ≤3 次 wx.login → 用户服务 :8081 POST /api/user/login
+   runLoginFlow（详见「微信小程序前端设计」章节，每次打开走一遍）:
+     查缓存 userId → 命中直接恢复（无登录日志）
+     未命中 → 串行尝试获取，最多 loginAttempts(2) 次 wx.login → 用户服务 :8081 POST /api/user/login
        → 服务端调 jscode2session → 真实 openId
        → 新用户 INSERT t_user → 返回 userId + isNew
        → 上报 login 日志（t_login_log，含 visitor_id/ip）
-     失败: 有 visitorId → 前台 30s 轮询重试；两者皆无 → 拦截态提示"重新登录"
+     均失败 → 获取 visitorId（先查缓存，没有再生成）→ 有则 visitorId 模式进视频流
+     两者皆无 → 拦截态提示"请求异常，请稍后重试"，"再试一次"手动重试 ≤ manualRetryLimit(2) 轮
+       超限 → 本次打开永久拦截（按钮置灰），下次打开重新走流程
 
 2. 进入首页
    视频推荐服务 :8083 GET /api/video/recommend（api.js 自动附 visitorId）

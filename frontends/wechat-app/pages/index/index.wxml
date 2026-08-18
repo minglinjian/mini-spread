@@ -9,10 +9,10 @@
     <text>加载中...</text>
   </view>
 
-  <!-- 无身份拦截（userId 和 visitorId 都没有，重新登录前不进入视频流） -->
+  <!-- 无身份拦截（userId 和 visitorId 都没有，重试成功前不进入视频流） -->
   <view wx:elif="{{loginBlocked}}" class="empty">
     <text>请求异常，请稍后重试</text>
-    <button class="retry-login-btn" bindtap="onRetryLogin">重新登录</button>
+    <button class="retry-login-btn" disabled="{{blockedPermanently}}" bindtap="onRetryLogin">再试一次</button>
   </view>
 
   <!-- 视频列表为空 -->
