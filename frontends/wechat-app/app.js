@@ -27,6 +27,7 @@ App({
 
   _loginAttemptCount: 0,  // 本次打开的登录请求总计数（冷启动清零）
   _loginRunning: false,   // 链路运行中标志（防按钮连点重入）
+  _loginPromise: null,    // 进行中的登录流程 Promise（并发调用加入同一份流程）
 
   onLaunch() {
     this.runLoginFlow(false)
@@ -36,12 +37,32 @@ App({
    * 统一登录链路（启动自动流程、拦截态手动重试、api.js 401 重登共用）
    * @param {boolean} isManualRetry 是否手动重试（拦截态「再试一次」）
    */
-  async runLoginFlow(isManualRetry) {
-    // 防重入: 链路运行中忽略再次触发（按钮连点/并发 401 由 api.js 防抖）
-    if (this._loginRunning) return
+  /**
+   * 统一登录链路（启动自动流程、拦截态手动重试、api.js 401 重登共用）
+   * 防重入: 链路运行中返回进行中的 Promise（并发调用**加入**同一份流程，
+   * 而不是直接丢弃——否则首屏请求 401 撞上启动流程会被误判「重登失败」而报错）
+   * @param {boolean} isManualRetry 是否手动重试（拦截态「再试一次」）
+   * @returns {Promise} 流程完成时 resolve（内部兜底永不 reject）
+   */
+  runLoginFlow(isManualRetry) {
+    if (this._loginRunning) return this._loginPromise
     this._loginRunning = true
+    this._loginPromise = this._runLoginFlowInternal(isManualRetry)
+    this._loginPromise.then(
+      () => this._finishLoginFlow(),
+      () => this._finishLoginFlow()
+    )
+    return this._loginPromise
+  },
+
+  /**
+   * 登录链路主体（由 runLoginFlow 包装防重入，勿直接调用）
+   */
+  async _runLoginFlowInternal(isManualRetry) {
     try {
       // ① 查缓存 token: 命中直接恢复（跳过网络获取，不产生登录日志）→ 终态
+      // 注意: 此刻页面尚未创建，_notifyPage 必然落空——页面就绪由 onLoad 独立检查
+      // globalData/token 兜底（时序防御，勿依赖此处的通知）
       if (token.getToken()) {
         this._clearBlock()
         console.log('从缓存恢复 token')
@@ -66,9 +87,15 @@ App({
       // 兜底: 链路内同步异常（如 Storage 读写抛错）也进入拦截视图，不留白屏
       console.error('登录链路异常:', err)
       this.blockForLogin(isManualRetry)
-    } finally {
-      this._loginRunning = false
     }
+  },
+
+  /**
+   * 登录流程结束复位（成功与失败分支共用）
+   */
+  _finishLoginFlow() {
+    this._loginRunning = false
+    this._loginPromise = null
   },
 
   /**

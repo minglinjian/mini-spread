@@ -48,6 +48,8 @@ Page({
   onLoad() {
     // 请求代次：用于丢弃过期响应（拦截解锁后的补偿重载会使在途请求失效）
     this._requestSeq = 0
+    // 在途加载计数：401 重登成功后原请求可能仍在重试中，onLoginReady 据此避免重复加载
+    this._loadInFlight = 0
 
     // 同步 app 侧拦截状态（极端时序下通知可能先于页面就绪）
     const app = getApp()
@@ -56,8 +58,10 @@ Page({
       blockedPermanently: app.globalData.blockedPermanently
     })
 
-    // 入口识别: 分享卡片进入（query 含 share_id）→ 暂不加载推荐，等身份就绪后执行卡片流程；
-    // 主动打开 → 现有流程不变（无 userId 也加载，userId 获取交给 app.js 状态机）
+    // 入口识别: 分享卡片进入（query 含 share_id）→ 暂不加载推荐，等凭证就绪后执行卡片流程；
+    // 主动打开 → 凭证已就绪（缓存 token 同步恢复）立即加载；无 token → 保持 loading，
+    // 等 onLoginReady（登录成功）或 onLoginBlocked（拦截视图）——
+    // 鉴权后 recommend 必须带 token，无 token 的请求必然 401，不再空发首屏请求
     const entry = entryInfo.getEntryInfo()
     if (entryInfo.classifyEntry(entry) === 'share_card') {
       this._shareEntry = {
@@ -71,7 +75,7 @@ Page({
       if (token.getToken()) {
         this.runCardEntryFlow()
       }
-    } else {
+    } else if (token.getToken()) {
       this.loadVideos()
     }
   },
@@ -104,35 +108,39 @@ Page({
    * app 通知: 进入无凭证拦截态（无 token）
    */
   onLoginBlocked() {
-    this.setData({ loginBlocked: true, blockedPermanently: false })
+    // 关掉 loading: 冷启动无 token 时从未发起过 loadVideos，loading 恒为 true
+    // 会盖住拦截视图（wxml 中 loading 分支优先），必须显式关闭
+    this.setData({ loginBlocked: true, blockedPermanently: false, loading: false })
   },
 
   /**
    * app 通知: 登录请求达到本次打开限额，永久拦截（拦截视图 + 按钮置灰）
    */
   onLoginBlockedPermanently() {
-    this.setData({ loginBlocked: true, blockedPermanently: true })
+    this.setData({ loginBlocked: true, blockedPermanently: true, loading: false })
   },
 
   /**
-   * app 通知: 获取 userId 成功或回落 visitorId 模式，解锁拦截态
+   * app 通知: 凭证获取成功，解锁拦截态
    */
   onLoginReady() {
     this.setData({ loginBlocked: false, blockedPermanently: false })
 
-    // 卡片进入: 身份就绪后执行卡片流程（拦截解锁重试与 visitorId 兜底均在此汇合）
+    // 卡片进入: 凭证就绪后执行卡片流程（拦截解锁重试与登录回落均在此汇合）
     if (this._shareEntry && !this._shareEntry.processed) {
       this.runCardEntryFlow()
       return
     }
 
-    if (!this.data.videos.length) {
+    // 列表为空且无在途加载才补发（401 重登成功后原请求的重试仍在路上时，
+    // 由重试交付数据，此处再发就是重复请求）
+    if (!this.data.videos.length && !this._loadInFlight) {
       this.loadVideos()
     }
   },
 
   /**
-   * 拦截态点击"再试一次" — 交给 app 重走完整登录链路（手动重试计数在 app 侧）
+   * 拦截态点击"再试一次" — 交给 app 重走完整登录链路（会话限额判定在 app 侧）
    */
   onRetryLogin() {
     getApp().retryLogin()
@@ -160,10 +168,13 @@ Page({
 
     // 请求代次：响应回来时若期间已有更新的请求（如拦截解锁后的补偿重载），丢弃本次响应
     const seq = ++this._requestSeq
+    // 在途加载计数（含 401 重登后的内部重试窗口，onLoginReady 据此避免重复加载）
+    this._loadInFlight++
 
     api.call('GET', url).then(data => {
       // 过期响应：期间发生过拦截解锁后的补偿重载等更新请求，直接丢弃
       if (seq !== this._requestSeq) {
+        this._loadInFlight--
         this.setData({ loadingMore: false })
         return
       }
@@ -189,6 +200,7 @@ Page({
         loading: false,
         loadingMore: false
       })
+      this._loadInFlight--
 
       // 预合成当前视频的分享图（异步不阻塞 UI）
       this.prepareShareImage()
@@ -199,9 +211,13 @@ Page({
         this.reportFirstVideoExposure(newVideos)
       }
     }).catch(err => {
-      if (seq !== this._requestSeq) return
+      if (seq !== this._requestSeq) {
+        this._loadInFlight--
+        return
+      }
       console.error('加载视频失败:', err)
       this.setData({ loading: false, loadingMore: false })
+      this._loadInFlight--
       wx.showToast({ title: '加载失败', icon: 'none' })
     })
   },
@@ -340,6 +356,9 @@ Page({
     if (!shareEntry || shareEntry.processed) return
     shareEntry.processed = true
 
+    // 卡片 info 请求也计入在途（过期 token 401 重登期间，onLoginReady 不应重复加载）
+    this._loadInFlight++
+
     const shareId = shareEntry.shareId
 
     // ① 严格格式校验；解析出的是分享者数据，与当前用户身份严格区分，仅用于上报
@@ -386,6 +405,8 @@ Page({
 
     // ④ 推荐列表追加到卡片视频后（卡片视频无论成败均加载常规推荐）
     cardVideoReady.then(() => {
+      // info 已结算（成功置首/失败忽略），其占用的在途计数转交给 loadVideos
+      this._loadInFlight--
       this.loadVideos()
     })
   }

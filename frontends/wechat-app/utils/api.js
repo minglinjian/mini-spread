@@ -9,8 +9,8 @@
  *
  * 鉴权:
  * - 自动附 Authorization: Bearer <token>（实时读 utils/token.js）
- * - 401 → 清 token → 走 app.runLoginFlow 静默重登（防抖: 并发 401 共享同一重登 Promise）
- *   → 重登成功（拿到新 token）后原请求自动重试一次；失败原样 reject
+ * - 401 → 若被拒的仍是当前 token 则清除 → 走 app.runLoginFlow 静默重登
+ *   （防抖: 并发 401 共享同一重登 Promise）→ 重登成功后原请求自动重试一次；失败原样 reject
  * - /api/user/login 自身的 401 不触发自动重登（重试由状态机 loginAttempts 控制，避免重入）
  */
 const config = require('../config')
@@ -76,7 +76,11 @@ function call(method, path, data) {
 
         // 401: 静默重登后原请求重试一次（登录接口自身除外）
         if (res.statusCode === 401 && path !== '/api/user/login') {
-          token.clearToken()
+          // 仅当被拒的仍是当前 token 才清除——并发的迟到 401（带着旧 token 在途）
+          // 不能清掉别的请求刚重登换好的新 token，否则触发多余重登并白烧会话限额
+          if (token.getToken() === currentToken) {
+            token.clearToken()
+          }
           relogin().then(ok => {
             if (!ok) {
               console.error('401 重登失败:', path, res.data)
