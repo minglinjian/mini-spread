@@ -53,4 +53,7 @@
   <view wx:if="{{loadingMore}}" class="loading-more">
     <text>加载更多...</text>
   </view>
+
+  <!-- 分享图合成画布（隐藏离屏: canvas 2d 不支持 display:none，用样式移出可视区） -->
+  <canvas id="share-canvas" type="2d" class="share-canvas" />
 </view>

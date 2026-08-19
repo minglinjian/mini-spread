@@ -17,6 +17,7 @@ const config = require('../../config')
 const entryInfo = require('../../utils/entry')
 const shareIdUtil = require('../../utils/shareId')
 const visitor = require('../../utils/visitor')
+const shareImage = require('../../utils/shareImage')
 
 Page({
   data: {
@@ -200,6 +201,9 @@ Page({
         loadingMore: false
       })
 
+      // 预合成当前视频的分享图（异步不阻塞 UI）
+      this.prepareShareImage()
+
       // swiper 首次渲染不会触发 bindchange，首条视频曝光需手动补报
       // （卡片进入的首次加载跳过: 卡片视频曝光已由 runCardEntryFlow 补报）
       if (isFirstPage && !isCardFirstLoad) {
@@ -244,6 +248,9 @@ Page({
       }
     }
 
+    // 预合成新当前视频的分享图（异步不阻塞 UI）
+    this.prepareShareImage()
+
     // 距末尾还剩 2 个时预加载
     if (index >= this.data.videos.length - 2 && this.data.hasMore) {
       this.loadMore()
@@ -278,7 +285,9 @@ Page({
 
   /**
    * 微信分享回调（button open-type="share" 调起分享面板时触发）
-   * 生成 share_id 随 path 下发；标题拼接播放次数；上报 t_share_log（分享次数不再统计）
+   * 生成 share_id 随 path 下发；标题只保留纯标题（播放次数以「N人看过」角标
+   * 合成在封面右下角）；分享图为预生成缓存，未就绪/失败/playCount=0 回退原封面；
+   * 上报 t_share_log（分享次数不再统计）
    */
   onShareAppMessage() {
     const video = this.data.videos[this.data.currentIndex]
@@ -309,17 +318,28 @@ Page({
       ? '/pages/index/index?share_id=' + shareId
       : '/pages/index/index'
 
-    // 标题拼接播放次数（playCount > 0 才拼接，原样数字）
-    const playCount = video.playCount || 0
-    const title = playCount > 0
-      ? video.title + '｜已播放 ' + playCount + ' 次'
-      : video.title
-
+    // 分享图: 合成图缓存未命中（未就绪/合成失败/playCount=0）→ 回退原封面
     return {
-      title: title,
+      title: video.title,
       path: path,
-      imageUrl: video.coverUrl
+      imageUrl: shareImage.getShareImage(video.id) || video.coverUrl
     }
+  },
+
+  /**
+   * 预合成当前视频的分享图（封面 + 「N人看过」角标）
+   * 异步执行不阻塞 UI；结果按 videoId 缓存，onShareAppMessage 同步取用
+   */
+  prepareShareImage() {
+    const video = this.data.videos[this.data.currentIndex]
+    shareImage.ensureShareImage(video)
+  },
+
+  /**
+   * 页面卸载: 释放已合成分享图的临时文件
+   */
+  onUnload() {
+    shareImage.clearShareImages()
   },
 
   /**
@@ -372,6 +392,8 @@ Page({
       ? api.call('GET', '/api/video/info?videoId=' + cardVideoId)
           .then(video => {
             this.setData({ videos: [video] })
+            // 预合成卡片视频的分享图（异步不阻塞 UI）
+            this.prepareShareImage()
             // 卡片视频为首条 → 补报曝光（swiper 首次渲染不触发 bindchange）
             reporter.report(this.data.userId, video.id, 'exposure')
             return true

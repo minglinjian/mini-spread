@@ -61,6 +61,15 @@
   border: none;
 }
 
+/* 分享图合成画布 — 离屏隐藏（canvas 2d 不支持 display:none，移出可视区） */
+.share-canvas {
+  position: fixed;
+  top: 0;
+  left: -9999rpx;
+  width: 750px;
+  height: 600px;
+}
+
 /* 底部加载提示 */
 .loading-more {
   position: absolute;

@@ -219,7 +219,8 @@ mini-spread/
 │   │       ├── reporter.js          # 日志上报封装
 │   │       ├── visitor.js           # 访客ID 生成/持久化
 │   │       ├── shareId.js           # share_id 生成/解析
-│   │       └── entry.js             # 入口场景识别（分享卡片/主动打开）
+│   │       ├── entry.js             # 入口场景识别（分享卡片/主动打开）
+│   │       └── shareImage.js        # 分享图合成（canvas 预生成「N人看过」角标 + 缓存）
 │   │
 │   └── video-admin-web/             # PC 管理后台
 │       ├── package.json
@@ -1371,7 +1372,7 @@ function report(userId, videoId, action) {
 | 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...&page=...&size=...')`（无 userId 不传该参数；api.js 自动附 visitorId，参与曝光/下发去重合并过滤） |
 | 滑动曝光 | `reporter.report(userId, videoId, 'exposure')`（log-service 实时写 Redis 曝光 ZSet；visitorId 模式 userId 为空仍上报） |
 | 播放 | `reporter.report(userId, videoId, 'play')`（visitorId 模式 userId 为空仍上报） |
-| 分享 | 按钮 tap → 微信分享面板；页面 `onShareAppMessage` 生成 share_id → `reporter.reportShare(...)` 写分享表 → 卡片 `{title: '<标题>｜已播放 N 次', path: '/pages/index/index?share_id=...', imageUrl: coverUrl}`（分享次数不再统计） |
+| 分享 | 按钮 tap → 微信分享面板；页面 `onShareAppMessage` 生成 share_id → `reporter.reportShare(...)` 写分享表 → 卡片 `{title: '<标题>', path: '/pages/index/index?share_id=...', imageUrl: 合成分享图}`（分享次数不再统计）。合成图 = 封面右下角「N人看过」半透明胶囊角标（微信 API 不支持文字叠加，`utils/shareImage.js` 用隐藏 canvas 2d 预生成 5:4 图，当前视频出现时异步合成并按 videoId 缓存；playCount=0 或合成失败回退原封面；需将 CDN 域名加入 downloadFile 合法域名） |
 | 点击分享卡片进入 | 首页 onLoad 识别入口（query 含 share_id）→ 登录状态机就绪后：parseShareId 严格校验 → `reporter.reportShareClick(...)` → `GET /api/video/info?videoId=` 卡片视频置首（失败忽略）→ `GET /api/video/recommend?shareId=` 列表追加其后（热启动经 onShow 接管，同一入口不重复执行） |
 
 ---
