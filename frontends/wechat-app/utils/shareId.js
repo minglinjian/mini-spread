@@ -7,10 +7,13 @@
  * - version: 生成值来自 config.shareIdVersion；解析按该字段分发（当前仅实现 0，未知版本报错）
  * - user_flag: 0 = user_id，1 = visitor_id（仅 0/1 已定义）
  * - user 段: flag=0 为 user_id 的 hex（[0-9a-fA-F]）；flag=1 为 visitor_id 原样（BASE62 [0-9A-Za-z]）
+ * - 生成侧身份段取自当前 token 解码（type=user → flag=0 + userId；type=visitor → flag=1 + visitorId），
+ *   不再接收外部传入的 userId/visitorId 参数；解析侧按 user_flag 分发
  * - video 段: video_id 的 hex；ts 段: 10 位十进制秒级时间戳的 hex（实际 8-9 位）
  * - 长度位均为 1 位 hex（段长 1-15）；有任何不符合要求 → 报错返回空（不抛异常）
  */
 const config = require('../config')
+const token = require('./token')
 
 // 解析侧字符集: hex 大小写不敏感，BASE62 大小写敏感
 const HEX_RE = /^[0-9a-f]+$/i
@@ -41,11 +44,11 @@ function isValidTs(ts) {
 
 /**
  * 生成 share_id
- * @param {object} params  { userId, visitorId, videoId, ts? }
- *   userId/visitorId 至少一个非空；videoId 必填；ts 可选，默认当前秒级时间戳
+ * @param {object} params  { videoId, ts? }
+ *   身份从当前 token 解码（type=user → user_flag=0 + userId；type=visitor → user_flag=1 + visitorId）
  * @returns {string} 成功返回 share_id；失败返回 '' 并 console.error（不抛异常）
  */
-function generateShareId({ userId, visitorId, videoId, ts } = {}) {
+function generateShareId({ videoId, ts } = {}) {
   // version（仅生成时使用 config.shareIdVersion，须 0-15 整数）
   const version = config.shareIdVersion
   if (!Number.isInteger(version) || version < 0 || version > 15) {
@@ -53,26 +56,27 @@ function generateShareId({ userId, visitorId, videoId, ts } = {}) {
     return ''
   }
 
-  // 身份段: userId 优先，否则 visitorId；两者皆空 → 失败
-  // （正常流程由登录状态机保证至少有一个，到不了这步，此处为防御）
+  // 身份段: 从当前 token 解码（只存 token，身份按需解码）
+  const identity = token.getIdentity()
   let userFlag
   let userPart
-  if (userId) {
+  if (identity && identity.type === 'user') {
     userFlag = 0
+    const userId = Number(identity.sub)
     if (!isValidId(userId)) {
-      console.error('生成 share_id 失败: userId 非法:', userId)
+      console.error('生成 share_id 失败: token 内 userId 非法:', identity.sub)
       return ''
     }
     userPart = userId.toString(16)
-  } else if (visitorId) {
+  } else if (identity && identity.type === 'visitor') {
     userFlag = 1
-    if (typeof visitorId !== 'string' || !BASE62_RE.test(visitorId)) {
-      console.error('生成 share_id 失败: visitorId 非 BASE62 串:', visitorId)
+    if (!BASE62_RE.test(identity.sub)) {
+      console.error('生成 share_id 失败: token 内 visitorId 非 BASE62 串:', identity.sub)
       return ''
     }
-    userPart = visitorId
+    userPart = identity.sub
   } else {
-    console.error('生成 share_id 失败: userId 与 visitorId 皆为空')
+    console.error('生成 share_id 失败: 无有效身份（token 缺失或解码失败）')
     return ''
   }
 

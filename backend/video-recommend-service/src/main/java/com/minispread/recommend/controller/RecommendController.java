@@ -1,16 +1,18 @@
 package com.minispread.recommend.controller;
 
+import com.minispread.recommend.config.AuthInterceptor;
 import com.minispread.recommend.dto.VideoVO;
 import com.minispread.recommend.service.RecommendService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import javax.servlet.http.HttpServletRequest;
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 视频推荐接口
+ * 视频推荐接口（全部需鉴权，见 AuthInterceptor）
  *
  * GET /api/video/recommend — 个性化推荐视频流
  */
@@ -23,21 +25,22 @@ public class RecommendController {
 
     /**
      * 获取个性化推荐视频列表
-     * GET /api/video/recommend?userId=1&page=1&size=4&visitorId=xxx&shareId=xxx
+     * GET /api/video/recommend?page=1&size=4&shareId=xxx
      *
-     * 召回只读 Redis，按 ID 补全读 MySQL，过滤曝光/下发去重数据（user/visitor 双维度）
-     * userId 可为空（visitorId 模式）: 未登录访客仅靠 visitorId 去重
+     * 身份由 AuthInterceptor 从 token 解析注入（userId/visitorId 不再是请求参数）
+     * page 不参与分页切片（feed 语义靠 exposure/history 去重），仅回显并记录会话请求次数
      * shareId 可选（分享归因备用）: 仅记录与回显，不参与任何召回/过滤逻辑
      */
     @GetMapping("/recommend")
     public ResponseEntity<Map<String, Object>> recommend(
-            @RequestParam(required = false) Long userId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "4") int size,
-            // 访客ID（可为空）: 参与曝光/下发去重数据的合并过滤
-            @RequestParam(required = false) String visitorId,
-            // 分享ID（备用）: 仅记录与回显，为后续内容打散/多样性策略预留
-            @RequestParam(required = false) String shareId) {
+            @RequestParam(required = false) String shareId,
+            HttpServletRequest request) {
+
+        // 身份来自 token（AuthInterceptor 注入），请求参数中的明文身份已不存在
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        String visitorId = (String) request.getAttribute(AuthInterceptor.ATTR_VISITOR_ID);
 
         Map<String, Object> data = recommendService.getRecommend(userId, page, size, visitorId, shareId);
 
@@ -50,8 +53,7 @@ public class RecommendController {
     /**
      * 按 video_id 获取单个视频信息（与推荐列表数据一致）
      * GET /api/video/info?videoId=1
-     *
-     * 供分享卡片进入时获取卡片视频；仅返回 status=1 的上架视频
+     * （需有效 token——visitor 可访问；业务逻辑不变）
      */
     @GetMapping("/info")
     public ResponseEntity<Map<String, Object>> info(

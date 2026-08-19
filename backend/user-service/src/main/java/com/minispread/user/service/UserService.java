@@ -8,11 +8,13 @@ import com.minispread.user.dto.LoginResponse;
 public interface UserService {
 
     /**
-     * 用户登录/注册
-     * 接收微信 code，调用 jscode2session 换取真实 openId，判断新老用户
+     * 登录/注册（一次请求，服务端内部决策）:
+     * ① code 非空 → 微信 jscode2session → user token（微信接口失败回落 visitor）
+     * ② code 为空 → 生成新 visitorId → visitor token
+     * ③ visitorId 生成失败 → 抛 TokenIssueException（Controller 返回 401）
      *
-     * @param code 微信 login code
-     * @return LoginResponse (userId, openId, isNew)
+     * @param code 微信 login code（可为空）
+     * @return LoginResponse (token, isNew)
      */
-    LoginResponse login(String code);
+    LoginResponse loginOrVisitor(String code);
 }

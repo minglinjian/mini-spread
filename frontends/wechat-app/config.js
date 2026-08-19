@@ -14,17 +14,15 @@ module.exports = {
   // wx.request 请求超时（毫秒）
   requestTimeout: 10000,
 
-  // 拿取 userId 总尝试次数（每次失败重试前重新 wx.login 获取新 code）
+  // 启动自动流程获取凭证的轮数上限（每轮失败重试前重新 wx.login 取新 code）
   loginAttempts: 2,
 
-  // 拦截态手动重试轮数上限（超过后本次打开永久拦截，下次打开重置）
-  manualRetryLimit: 2,
+  // 每次打开小程序的登录请求总硬上限（启动 + 401 重登 + 手动重试共用计数器；
+  // 达到后本次打开永久拦截不再发登录请求，下次打开重置）
+  maxLoginAttemptsPerSession: 5,
 
   // 推荐接口每页请求条数（feed 流分页 size）
   feedSize: 4,
-
-  // 访客ID长度（BASE62 字符数，12 位 ≈ 71bit 熵）
-  visitorIdLength: 12,
 
   // share_id 版本号（0-f 单字符 hex；仅生成时使用，格式演进时递增；
   // 解析按 share_id 内 version 字段分发，旧版本持续支持，未知版本报错）

@@ -30,6 +30,8 @@ mybatis-plus:
       id-type: auto
 
 mini-spread:
+  auth:
+    secret: ${MINI_SPREAD_AUTH_SECRET}  # 小程序 JWT 验签密钥（无默认值，强制环境变量）
   cdn-domain: ${COS_CDN_DOMAIN}
   recommend:
     history-max-size: 200        # 下发记录 ZSet 最大容量

@@ -1,6 +1,7 @@
 /**
  * 日志上报模块
  * 所有用户行为统一通过此模块上报到日志服务
+ * 身份（userId/visitorId）由服务端从 Authorization token payload 解析，客户端不传
  *
  * POST /api/log/action 的 action 枚举:
  *   login    — 用户登录
@@ -16,14 +17,11 @@ const api = require('./api')
 
 /**
  * 上报用户行为日志
- * @param {number} userId  用户ID（visitorId 模式下可为空，仍上报）
- * @param {number} videoId 视频ID（login 时传 null 或 0）
+ * @param {number} videoId 视频ID（login 时传 0）
  * @param {string} action  行为类型
  */
-function report(userId, videoId, action) {
-  // userId 可为空（visitorId 模式）: 所有行为均上报，visitorId 由 api.js 自动携带
+function report(videoId, action) {
   api.call('POST', '/api/log/action', {
-    userId: userId || 0,
     videoId: videoId || 0,
     action: action
   }).catch(() => {
@@ -33,11 +31,10 @@ function report(userId, videoId, action) {
 
 /**
  * 上报分享（只写 t_share_log；分享次数不再统计）
- * @param {object} params { userId, videoId, shareId, entrySource }
+ * @param {object} params { videoId, shareId, entrySource }
  */
-function reportShare({ userId, videoId, shareId, entrySource }) {
+function reportShare({ videoId, shareId, entrySource }) {
   api.call('POST', '/api/log/share', {
-    userId: userId || 0,
     videoId: videoId || 0,
     shareId: shareId || '',
     entrySource: entrySource || ''
@@ -48,12 +45,11 @@ function reportShare({ userId, videoId, shareId, entrySource }) {
 
 /**
  * 上报点击分享卡片（写 t_share_click_log）
- * @param {object} params { userId, videoId, shareId, shareUser, shareVisitor, entrySource, scene }
+ * @param {object} params { videoId, shareId, shareUser, shareVisitor, entrySource, scene }
  *   videoId/shareUser/shareVisitor 为卡片（分享者）侧数据，解析失败时分别为 0/0/''
  */
-function reportShareClick({ userId, videoId, shareId, shareUser, shareVisitor, entrySource, scene }) {
+function reportShareClick({ videoId, shareId, shareUser, shareVisitor, entrySource, scene }) {
   api.call('POST', '/api/log/share-click', {
-    userId: userId || 0,
     videoId: videoId || 0,
     shareId: shareId || '',
     shareUser: shareUser || 0,

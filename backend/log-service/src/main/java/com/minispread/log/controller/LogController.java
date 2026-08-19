@@ -4,7 +4,10 @@ import com.minispread.log.dto.ActionRequest;
 import com.minispread.log.dto.ShareClickLogRequest;
 import com.minispread.log.dto.ShareLogRequest;
 import com.minispread.log.service.LogService;
+import com.minispread.log.util.ParsedIdentity;
+import com.minispread.log.util.TokenPayloadParser;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -13,31 +16,36 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 日志上报接口
+ * 日志上报接口（不鉴权: 不验签不验过期，仅解析 token payload 取身份）
  *
- * POST /api/log/action — 行为日志上报
- * 前端统一调一个接口，后端内部根据 action 路由到不同表
+ * POST /api/log/action — 行为日志上报（身份从 token 解析）
+ * token 缺失/解析失败 → 不入库 + warn 告警（HTTP 仍 200）
  */
+@Slf4j
 @RestController
 @RequestMapping("/api/log")
 @RequiredArgsConstructor
 public class LogController {
 
     private final LogService logService;
+    private final TokenPayloadParser tokenPayloadParser;
 
     /**
      * 上报分享（写 t_share_log）
      * POST /api/log/share
-     * 分享次数不再统计，仅归因落库
      */
     @PostMapping("/share")
     public ResponseEntity<Map<String, Object>> reportShare(@RequestBody ShareLogRequest request,
                                                            HttpServletRequest httpRequest) {
-        // 解析客户端真实 IP（nginx 已配置 X-Forwarded-For / X-Real-IP 透传）
         String ip = resolveClientIp(httpRequest);
 
-        // 异步写入，立即返回
-        logService.processShare(request, ip);
+        // 不验签仅解析: 身份从 token payload 取；解析失败不入库
+        ParsedIdentity identity = tokenPayloadParser.parse(httpRequest.getHeader("Authorization"));
+        if (identity == null) {
+            log.warn("分享上报 token 缺失或解析失败, 不入库: ip={}", ip);
+        } else {
+            logService.processShare(identity.getUserId(), identity.getVisitorId(), request, ip);
+        }
 
         Map<String, Object> result = new HashMap<>();
         result.put("code", 200);
@@ -52,11 +60,15 @@ public class LogController {
     @PostMapping("/share-click")
     public ResponseEntity<Map<String, Object>> reportShareClick(@RequestBody ShareClickLogRequest request,
                                                                 HttpServletRequest httpRequest) {
-        // 解析客户端真实 IP（nginx 已配置 X-Forwarded-For / X-Real-IP 透传）
         String ip = resolveClientIp(httpRequest);
 
-        // 异步写入，立即返回
-        logService.processShareClick(request, ip);
+        // 不验签仅解析: 点击者身份从 token payload 取；解析失败不入库
+        ParsedIdentity identity = tokenPayloadParser.parse(httpRequest.getHeader("Authorization"));
+        if (identity == null) {
+            log.warn("点击卡片上报 token 缺失或解析失败, 不入库: ip={}", ip);
+        } else {
+            logService.processShareClick(identity.getUserId(), identity.getVisitorId(), request, ip);
+        }
 
         Map<String, Object> result = new HashMap<>();
         result.put("code", 200);
@@ -72,18 +84,21 @@ public class LogController {
      *   login    — 用户登录（仅 userId，与视频无关）
      *   exposure — 视频曝光
      *   play     — 视频播放
-     *   share    — 分享
      *   click    — 点击
      */
     @PostMapping("/action")
     public ResponseEntity<Map<String, Object>> report(@RequestBody ActionRequest request,
                                                       HttpServletRequest httpRequest) {
-        // 解析客户端真实 IP（nginx 已配置 X-Forwarded-For / X-Real-IP 透传）
         String ip = resolveClientIp(httpRequest);
 
-        // 异步写入，立即返回
-        logService.process(request.getUserId(), request.getVideoId(), request.getAction(),
-                request.getVisitorId(), ip);
+        // 不验签仅解析: 身份从 token payload 取；解析失败不入库（含曝光 ZSet 也不写）
+        ParsedIdentity identity = tokenPayloadParser.parse(httpRequest.getHeader("Authorization"));
+        if (identity == null) {
+            log.warn("action 上报 token 缺失或解析失败, 不入库: ip={}", ip);
+        } else {
+            logService.process(identity.getUserId(), request.getVideoId(), request.getAction(),
+                    identity.getVisitorId(), ip);
+        }
 
         Map<String, Object> result = new HashMap<>();
         result.put("code", 200);

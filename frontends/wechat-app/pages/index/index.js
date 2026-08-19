@@ -7,16 +7,16 @@
  * - 滑动曝光上报
  * - 播放/点击事件上报
  *
- * userId 获取由 app.js 状态机负责（每次打开走一遍: 缓存恢复 / 尝试获取 /
- * visitorId 兜底 / 拦截 + 手动重试），页面不参与: 无 userId 也加载推荐（仅
- * visitorId 去重），每次加载实时读最新 userId，迟到获取不打扰当前列表。
+ * 凭证获取由 app.js 状态机负责（每次打开走一遍: 缓存恢复 / 单次请求 / 拦截 +
+ * 手动重试），页面不参与: 无 token 进入拦截态；请求身份由 api.js 自动携带
+ * Authorization，页面不传身份参数。
  */
 const api = require('../../utils/api')
 const reporter = require('../../utils/reporter')
 const config = require('../../config')
 const entryInfo = require('../../utils/entry')
 const shareIdUtil = require('../../utils/shareId')
-const visitor = require('../../utils/visitor')
+const token = require('../../utils/token')
 const shareImage = require('../../utils/shareImage')
 
 Page({
@@ -41,11 +41,8 @@ Page({
     /** 无身份拦截态（userId 与 visitorId 皆无时由 app 通知进入） */
     loginBlocked: false,
 
-    /** 永久拦截态（手动重试耗尽，按钮置灰） */
+    /** 永久拦截态（会话登录限额耗尽，按钮置灰） */
     blockedPermanently: false,
-
-    /** 用户ID（每次加载时实时同步，visitorId 模式下为 null） */
-    userId: null
   },
 
   onLoad() {
@@ -69,9 +66,9 @@ Page({
         processed: false
       }
 
-      // 时序防御: 身份已就绪（通知可能先于页面就绪）→ 立即执行卡片流程；
+      // 时序防御: 凭证已就绪（通知可能先于页面就绪）→ 立即执行卡片流程；
       // 未就绪 → 保持 loading 态，等 onLoginReady 触发
-      if (app.globalData.userId || wx.getStorageSync('visitorId')) {
+      if (token.getToken()) {
         this.runCardEntryFlow()
       }
     } else {
@@ -96,25 +93,25 @@ Page({
     this.setData({ videos: [], currentIndex: 0 })
     this._shareEntry = { shareId: shareId, scene: entry.scene, processed: false }
 
-    // 身份就绪则立即执行；未就绪由 onLoginReady 现有分支触发（热启动时身份几乎必然已就绪）
+    // 凭证就绪则立即执行；未就绪由 onLoginReady 现有分支触发（热启动时凭证几乎必然已就绪）
     const app = getApp()
-    if (app.globalData.userId || wx.getStorageSync('visitorId')) {
+    if (token.getToken()) {
       this.runCardEntryFlow()
     }
   },
 
   /**
-   * app 通知: 进入无身份拦截态（userId 与 visitorId 都没有）
+   * app 通知: 进入无凭证拦截态（无 token）
    */
   onLoginBlocked() {
     this.setData({ loginBlocked: true, blockedPermanently: false })
   },
 
   /**
-   * app 通知: 手动重试次数耗尽，本次打开永久拦截（按钮置灰）
+   * app 通知: 登录请求达到本次打开限额，永久拦截（拦截视图 + 按钮置灰）
    */
   onLoginBlockedPermanently() {
-    this.setData({ blockedPermanently: true })
+    this.setData({ loginBlocked: true, blockedPermanently: true })
   },
 
   /**
@@ -142,19 +139,11 @@ Page({
   },
 
   /**
-   * 拼推荐接口 URL: 实时读最新 userId（迟到登录后加载更多自然带上）
-   * 无 userId 不传该参数，仅靠 visitorId 去重
+   * 拼推荐接口 URL（身份由 api.js 的 Authorization 携带，不再拼参数）
    * 卡片进入会话: 每次请求携带 share_id（备用参数，服务端仅记录回显）
    */
   buildRecommendUrl(page) {
-    const app = getApp()
-    const userId = app.globalData.userId || wx.getStorageSync('userId')
-    this.setData({ userId })
-
     let url = '/api/video/recommend?page=' + page + '&size=' + this.data.size
-    if (userId) {
-      url += '&userId=' + userId
-    }
     if (this._shareEntry && this._shareEntry.shareId) {
       url += '&shareId=' + this._shareEntry.shareId
     }
@@ -244,7 +233,7 @@ Page({
     if (index !== prevIndex) {
       const video = this.data.videos[index]
       if (video) {
-        reporter.report(this.data.userId, video.id, 'exposure')
+        reporter.report(video.id, 'exposure')
       }
     }
 
@@ -263,7 +252,7 @@ Page({
    */
   reportFirstVideoExposure(videos) {
     if (videos && videos.length > 0) {
-      reporter.report(this.data.userId, videos[0].id, 'exposure')
+      reporter.report(videos[0].id, 'exposure')
     }
   },
 
@@ -272,7 +261,7 @@ Page({
    */
   onVideoPlay(e) {
     const { videoId } = e.detail
-    reporter.report(this.data.userId, videoId, 'play')
+    reporter.report(videoId, 'play')
   },
 
   /**
@@ -280,7 +269,7 @@ Page({
    */
   onVideoClick(e) {
     const { videoId } = e.detail
-    reporter.report(this.data.userId, videoId, 'click')
+    reporter.report(videoId, 'click')
   },
 
   /**
@@ -296,18 +285,14 @@ Page({
       return { title: '视频流', path: '/pages/index/index' }
     }
 
-    // 生成 share_id（身份: userId 优先，否则 visitorId）
-    const app = getApp()
+    // 生成 share_id（身份从当前 token 解码: user_flag=0 用户 / user_flag=1 访客）
     const shareId = shareIdUtil.generateShareId({
-      userId: app.globalData.userId || null,
-      visitorId: visitor.getVisitorId(),
       videoId: video.id
     })
 
     // 上报分享表（生成失败不报: shareId 为空后端会忽略）
     if (shareId) {
       reporter.reportShare({
-        userId: this.data.userId,
         videoId: video.id,
         shareId: shareId,
         entrySource: ''
@@ -355,10 +340,6 @@ Page({
     if (!shareEntry || shareEntry.processed) return
     shareEntry.processed = true
 
-    // 实时同步最新 userId（onLoginReady 刚拿到身份，data.userId 可能还是初值）
-    const app = getApp()
-    this.setData({ userId: app.globalData.userId || wx.getStorageSync('userId') })
-
     const shareId = shareEntry.shareId
 
     // ① 严格格式校验；解析出的是分享者数据，与当前用户身份严格区分，仅用于上报
@@ -378,7 +359,6 @@ Page({
 
     // ② 上报点击卡片（用卡片的 video_id；解析失败 video_id=0、分享者字段空）
     reporter.reportShareClick({
-      userId: this.data.userId,
       videoId: cardVideoId,
       shareId: shareId,
       shareUser: shareUser,
@@ -395,7 +375,7 @@ Page({
             // 预合成卡片视频的分享图（异步不阻塞 UI）
             this.prepareShareImage()
             // 卡片视频为首条 → 补报曝光（swiper 首次渲染不触发 bindchange）
-            reporter.report(this.data.userId, video.id, 'exposure')
+            reporter.report(video.id, 'exposure')
             return true
           })
           .catch(err => {

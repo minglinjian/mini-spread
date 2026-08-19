@@ -73,41 +73,42 @@ public class LogServiceImpl implements LogService {
 
     /**
      * 异步处理分享上报: 只写 t_share_log
-     * shareId 为空 → 忽略（脏数据不入库）
+     * 身份来自 token 解析（参数传入），shareId 为空 → 忽略（脏数据不入库）
      */
     @Override
     @Async
-    public void processShare(ShareLogRequest request, String ip) {
+    public void processShare(Long userId, String visitorId, ShareLogRequest request, String ip) {
         if (request == null || isBlank(request.getShareId())) {
             log.warn("分享上报 shareId 为空, 忽略");
             return;
         }
         shareLogMapper.insert(new ShareLog(
-                idOrZero(request.getUserId()),
-                strOrEmpty(request.getVisitorId()),
+                userId,
+                visitorId,
                 idOrZero(request.getVideoId()),
                 request.getShareId(),
                 strOrEmpty(request.getEntrySource()),
                 request.getScene(),
                 ip));
         log.debug("分享日志已写入: userId={}, videoId={}, shareId={}",
-                request.getUserId(), request.getVideoId(), request.getShareId());
+                userId, request.getVideoId(), request.getShareId());
     }
 
     /**
      * 异步处理点击分享卡片上报: 只写 t_share_click_log
+     * 点击者身份来自 token 解析（参数传入）; shareUser/shareVisitor 为卡片侧分享者数据（归因字段）
      * shareId 为空 → 忽略（脏数据不入库）
      */
     @Override
     @Async
-    public void processShareClick(ShareClickLogRequest request, String ip) {
+    public void processShareClick(Long userId, String visitorId, ShareClickLogRequest request, String ip) {
         if (request == null || isBlank(request.getShareId())) {
             log.warn("点击卡片上报 shareId 为空, 忽略");
             return;
         }
         shareClickLogMapper.insert(new ShareClickLog(
-                idOrZero(request.getUserId()),
-                strOrEmpty(request.getVisitorId()),
+                userId,
+                visitorId,
                 idOrZero(request.getShareUser()),
                 strOrEmpty(request.getShareVisitor()),
                 idOrZero(request.getVideoId()),
@@ -116,7 +117,7 @@ public class LogServiceImpl implements LogService {
                 request.getScene(),
                 ip));
         log.debug("点击卡片日志已写入: userId={}, videoId={}, shareId={}, scene={}",
-                request.getUserId(), request.getVideoId(), request.getShareId(), request.getScene());
+                userId, request.getVideoId(), request.getShareId(), request.getScene());
     }
 
     /** null → 0L 兜底 */

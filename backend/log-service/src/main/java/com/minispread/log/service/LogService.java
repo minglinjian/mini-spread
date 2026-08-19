@@ -5,35 +5,38 @@ import com.minispread.log.dto.ShareLogRequest;
 
 /**
  * 日志服务接口
+ * 身份（userId/visitorId）由 Controller 从 token 解析后传入
  */
 public interface LogService {
 
     /**
-     * 处理行为日志
-     * 根据 action 类型路由到不同表
+     * 处理行为日志（根据 action 类型路由到不同表）
      *
-     * @param userId    用户ID
+     * @param userId    用户ID（visitor 模式为 0）
      * @param videoId   视频ID（login 时可传 null）
      * @param action    行为类型
-     * @param visitorId 访客ID（api.js 自动附带，生成失败等极少数场景为空串）
+     * @param visitorId 访客ID（user 模式为空串）
      * @param ip        客户端IP（服务端从请求头解析）
      */
     void process(Long userId, Long videoId, String action, String visitorId, String ip);
 
     /**
-     * 处理分享上报（写 t_share_log）
-     * 分享次数不再统计，本方法只写归因表
+     * 处理分享上报（写 t_share_log）; 分享次数不再统计
      *
-     * @param request 分享请求（shareId 为空时忽略）
-     * @param ip      客户端IP（服务端从请求头解析）
+     * @param userId    分享者用户ID（visitor 模式为 0，来自 token 解析）
+     * @param visitorId 分享者访客ID（user 模式为空串，来自 token 解析）
+     * @param request   分享请求（shareId 为空时忽略）
+     * @param ip        客户端IP（服务端从请求头解析）
      */
-    void processShare(ShareLogRequest request, String ip);
+    void processShare(Long userId, String visitorId, ShareLogRequest request, String ip);
 
     /**
      * 处理点击分享卡片上报（写 t_share_click_log）
      *
-     * @param request 点击请求（shareId 为空时忽略）
-     * @param ip      客户端IP（服务端从请求头解析）
+     * @param userId    点击者用户ID（visitor 模式为 0，来自 token 解析）
+     * @param visitorId 点击者访客ID（user 模式为空串，来自 token 解析）
+     * @param request   点击请求（shareId 为空时忽略）
+     * @param ip        客户端IP（服务端从请求头解析）
      */
-    void processShareClick(ShareClickLogRequest request, String ip);
+    void processShareClick(Long userId, String visitorId, ShareClickLogRequest request, String ip);
 }

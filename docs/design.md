@@ -28,6 +28,7 @@
 | 文件上传 | 预签名 URL 前端直传 | 视频数据不经过 CVM，零带宽消耗 |
 | 反向代理 | Nginx | 统一 443 入口，HTTPS 终止，路由分发 |
 | 认证（管理端）| JWT (jjwt 0.12) | 后台登录鉴权，拦截器校验 Bearer Token |
+| 认证（小程序端）| JWT (jjwt 0.12) | user-service 签发（user/visitor 双 token）/ recommend-service 校验，上报（`/api/log/**`）不鉴权仅解析身份 |
 | HTTP 客户端（管理端）| Axios | 拦截器统一注入 JWT |
 | 构建 | Maven / Vite | 后端 Maven（阿里云镜像加速），前端 Vite |
 | 容器化 | Docker Compose | 5 服务 + Nginx 统一编排 |
@@ -215,10 +216,10 @@ mini-spread/
 │   │   │   ├── video-card/
 │   │   │   └── action-bar/
 │   │   └── utils/
-│   │       ├── api.js               # 统一 call(method, path, data)
-│   │       ├── reporter.js          # 日志上报封装
-│   │       ├── visitor.js           # 访客ID 生成/持久化
-│   │       ├── shareId.js           # share_id 生成/解析
+│   │       ├── api.js               # 统一 call(method, path, data)，自动附 Bearer token + 401 重登重试
+│   │       ├── reporter.js          # 日志上报封装（身份由服务端从 token 解析）
+│   │       ├── token.js             # token 存取/解码（Storage 唯一身份 key；visitorId 由后端生成）
+│   │       ├── shareId.js           # share_id 生成/解析（生成侧身份从 token 解码）
 │   │       ├── entry.js             # 入口场景识别（分享卡片/主动打开）
 │   │       └── shareImage.js        # 分享图合成（canvas 预生成「N人看过」角标 + 缓存）
 │   │
@@ -368,24 +369,24 @@ CSV: 标题,分类,关键词,标签,https://xx.com/covers/001.jpg,https://xx.com
 
 ### 推荐去重数据（Redis ZSet，时间倒排）
 
-**下发记录 — 推荐服务写入**（key 选择: 有 userId 写 user key，否则写 visitor key，只写一个）：
+**下发记录 — 推荐服务写入**（身份来自 `Authorization` token，由 AuthInterceptor 解析；有 userId 写 user key，否则写 visitor key，只写一个）：
 
 | Key | 类型 | 容量 | TTL | 说明 |
 |------|------|------|------|------|
 | `user:history:{userId}` | ZSet | 200 | 1800s (30min) | 已下发视频 ID，member=videoId，score=秒级时间戳 |
-| `visitor:history:{visitorId}` | ZSet | 200 | 1800s (30min) | 同上（未登录访客） |
+| `visitor:history:{visitorId}` | ZSet | 200 | 1800s (30min) | 同上（visitor token，sub 即后端生成的 visitorId） |
 
 - `ZADD key score视频Id 当前秒` — 下发时写入
 - `ZREMRANGEBYRANK` — 容量超限保留最新 200 个（`mini-spread.recommend.history-max-size` 可配）
 - `EXPIRE` — 每次写入续期 TTL（`mini-spread.recommend.history-ttl-seconds` 可配，默认 1800）
 - 30 分钟后自动过期，同一用户/访客不会永远看不到同一视频
 
-**曝光记录 — 日志服务上报时实时写入**（推荐服务只读）：
+**曝光记录 — 日志服务上报时实时写入**（推荐服务只读；身份来自上报 token payload 解析，日志侧不验签）：
 
 | Key | 类型 | 容量 | TTL | 说明 |
 |------|------|------|------|------|
 | `user:exposure:{userId}` | ZSet | 500 | 604800s (7d) | 已曝光视频 ID，score=秒级时间戳（曝光时刻） |
-| `visitor:exposure:{visitorId}` | ZSet | 500 | 604800s (7d) | 同上（未登录访客） |
+| `visitor:exposure:{visitorId}` | ZSet | 500 | 604800s (7d) | 同上（visitor token，sub 即后端生成的 visitorId） |
 
 - key 选择同上: 有 userId 写 user key，否则写 visitor key，只写一个
 - 容量 `mini-spread.log.exposure.max-size`（默认 500）、TTL `mini-spread.log.exposure.ttl-seconds`（默认 604800）可配
@@ -409,7 +410,7 @@ CSV: 标题,分类,关键词,标签,https://xx.com/covers/001.jpg,https://xx.com
 |------|------|------|
 | id | BIGINT PK | 自增主键 |
 | user_id | BIGINT | 用户 |
-| visitor_id | VARCHAR(64) | 访客ID（小程序端首次启动生成并持久化，BASE62 随机串，长度可配） |
+| visitor_id | VARCHAR(64) | 访客ID（visitor 模式为 token payload 的 sub，即后端生成的 BASE62 随机串；user 模式为空串） |
 | ip | VARCHAR(64) | 客户端IP（服务端从请求头解析） |
 | created_at | DATETIME | 登录时间 |
 
@@ -469,28 +470,25 @@ CSV: 标题,分类,关键词,标签,https://xx.com/covers/001.jpg,https://xx.com
 
 ### 一、用户服务 (:8081)
 
-#### 1. 用户登录/注册
+#### 1. 用户登录/注册（免鉴权，一次请求内部决策）
 ```
 POST /api/user/login
 ```
-请求：`{ "code": "wx_login_code" }`（wx.login 的临时凭证，一次性、5 分钟有效；api.js 会自动附带 visitorId 字段，服务端忽略）
+请求：`{ "code": "wx_login_code" }`（wx.login 的临时凭证，一次性、5 分钟有效；code 可空/缺失）
 
-成功响应：
-```json
-{
-  "code": 200,
-  "data": {
-    "userId": 1,
-    "openId": "oXXXX...",
-    "isNew": true
-  }
-}
-```
+**一次请求，服务端内部按优先级决策签发哪种 token：**
 
-失败响应：`{ "code": 500, "message": "微信登录失败: invalid code(40029)" }`
+| 步骤 | 逻辑 |
+|---|---|
+| ① 优先 user | 请求带非空 `code` → 调微信 `jscode2session` 换真实 openId → 查 `t_user`（新用户自动注册入库）→ 签发 user token（exp = 7 天）→ 响应 `{ "token": "...", "isNew": true }` |
+| ② 失败回落 visitor | `code` 为空，或 ① 中微信接口失败（40029 等 `WechatApiException`，仅此类失败回落，不回传错误）→ 后端生成新 visitorId（SecureRandom + 拒绝采样，BASE62，长度 `auth.visitor-id-length` 默认 12）→ 签发 visitor token（exp = 24 小时）→ 响应 `{ "token": "..." }` |
+| ③ 双失败 401 | ② 中 visitorId 生成失败（SecureRandom 异常等）→ HTTP 401 `{ "code": 401, "message": "..." }`（唯一 401 来源） |
 
-逻辑：接收微信 code，服务端调微信 `jscode2session` 换取**真实 openId**（微信官方时序：openId 只能由服务端用 appid+secret 换取，客户端无任何 API 可直接获取），查 `t_user`。新用户自动注册入库，已有用户直接返回。
-
+- 身份与类型（`sub`/`type`）都在 token claims 中，响应不冗余返回 `type`/`userId`/`visitorId`/`openId`；客户端只持久化 `token`，身份按需从 token payload 解码
+- `isNew`（是否新注册）是唯一不在 token 中的信息，仅用于日志，visitor 模式为 null
+- 微信失败不再回传「微信登录失败: invalid code(40029)」类业务错误——客户端直接拿到 visitor token
+- 回落仅针对微信接口失败：DB 异常等其他服务端错误仍按现有 `{code:500, message}` 业务错误返回，不回落 visitor
+- openId 只能由服务端用 appid+secret 换取（微信官方时序），客户端无任何 API 可直接获取
 - 超时可配：`wechat.connect-timeout`（默认 3s）/ `wechat.read-timeout`（默认 5s），环境变量 `WECHAT_CONNECT_TIMEOUT` / `WECHAT_READ_TIMEOUT` 覆盖
 - `WECHAT_APPID` / `WECHAT_SECRET` 通过环境变量注入，**secret 严禁入库**
 - `session_key` 不落日志、不落库、不回传
@@ -630,9 +628,11 @@ POST /api/admin/video/{id}/offline
 
 | 接口 | 需认证 | 说明 |
 |------|--------|------|
-| `POST /api/admin/login` | 否 | 登录接口 |
-| 其他 `/api/admin/**` | 是 | 含直传端点 prepare-upload / save |
-| `/api/user/**`、`/api/video/**`、`/api/log/**` | 否 | 小程序接口不受影响 |
+| `POST /api/admin/login` | 否 | 管理端登录接口 |
+| 其他 `/api/admin/**` | 是 | 管理端 JWT（jjwt 0.12，24h），含直传端点 prepare-upload / save |
+| `/api/video/**` | 是 | 小程序 JWT（`Authorization: Bearer <token>`，缺/格式非 Bearer/验签失败/过期/type 非法 → HTTP 401 `{code:401, message}`） |
+| `/api/log/**` | 否（仅解析） | 上报不鉴权：不验签不验过期，仅解析 token payload 取身份；token 缺失/解析失败 → 不入库 + warn（HTTP 仍 200） |
+| `POST /api/user/login` | 否 | 小程序登录接口（免鉴权；微信失败回落 visitor，双失败 HTTP 401） |
 
 ---
 
@@ -640,13 +640,17 @@ POST /api/admin/video/{id}/offline
 
 #### 9. 获取推荐视频列表（核心接口）
 ```
-GET /api/video/recommend?userId=1&page=1&size=4
+GET /api/video/recommend?page=1&size=4
+Authorization: Bearer <token>
 ```
+**鉴权**：`/api/video/**` 全部由 `AuthInterceptor` 校验 token（缺/非 Bearer 格式/验签失败/过期/type 非法 → HTTP 401 `{code:401, message}`；`MINI_SPREAD_AUTH_SECRET` 与 admin 端 `JWT_SECRET` 相互独立）。身份（authUserId / authVisitorId / authType）由拦截器从 token 解析注入 request attribute，**Controller 不再接收 `userId`/`visitorId` 参数**——请求中的明文身份一律不被信任。
+
 参数：
-- `userId` — 用户ID（未登录不传，改用 visitorId 去重）
 - `page` — 本次会话第几次请求（小程序端每次加载 +1）；当前不参与切片，预留用于后续内容打散/多样性策略
 - `size` — 每次下发条数（feed 语义）
 - `shareId` — 分享ID（可选，备用）: 仅记录与回显（非空时 data 回显），不参与召回/过滤/切片，为后续内容打散/多样性策略预留
+
+身份取值：user 模式读写 `user:exposure/history:{userId}`，visitor 模式读写 `visitor:*:{visitorId}`（sub 即身份主体，均为 token 解析所得）。
 
 响应：
 ```json
@@ -690,7 +694,7 @@ GET /api/video/recommend?userId=1&page=1&size=4
   h. Java 侧按召回顺序重排（SQL IN 不保序），取前 size 个
   i. 拼 CDN URL → VideoVO 返回
   j. 同步 ZADD user:history:{userId}（无 userId 用 visitor:history:{visitorId}，只写一个 key）
-     —— 只写最终下发的 id；容量裁剪 200 + EXPIRE（TTL 1800s，均可配置）
+     —— 身份来自 token（拦截器解析）；只写最终下发的 id；容量裁剪 200 + EXPIRE（TTL 1800s，均可配置）
 
 hasMore = 本页填满 size 且特征过滤后剩余数 > size
   （按 eligible 数而非 history 过滤后数计算；未填满时返回 false 防客户端死循环翻页）
@@ -726,10 +730,13 @@ mini-spread:
 #### 10. 按 video_id 获取单个视频信息（卡片进入用）
 ```
 GET /api/video/info?videoId=1
+Authorization: Bearer <token>
 ```
 
 参数：
 - `videoId` — 视频ID（必填，正整数；缺失或非正整数 → code 400「参数错误」）
+
+鉴权：同样要求有效 token（visitor 可访问），业务逻辑不变。
 
 成功响应（与推荐列表数据一致）：
 ```json
@@ -754,71 +761,69 @@ GET /api/video/info?videoId=1
 #### 11. 上报行为日志
 ```
 POST /api/log/action
+Authorization: Bearer <token>（可选，缺失仍 200）
 ```
 请求：
 ```json
 {
-  "userId": 1,
   "videoId": 1,
-  "action": "play",
-  "visitorId": "访客ID（小程序端首次启动生成并持久化，BASE62 随机串）"
+  "action": "play"
 }
 ```
 响应：`{ "code": 200 }`
 
-- `userId` 未登录为 null（visitorId 模式），行为日志仍全部上报
-- `visitorId` 生成失败时为空串，日志仅靠 IP 标识
+**身份来源（三个 log 端点通用契约）**：上报路径**不鉴权**——不验签、不验过期，仅从 `Authorization: Bearer <token>` 的 payload 解析身份（`sub`/`type`，`java.util.Base64` + Jackson 实现，log-service 不引入 jjwt、不需要密钥）；token 缺失或 payload 解析失败（非合法 base64url / 非 JSON / 缺 sub·type / type 非法 / sub 非法）→ **不入库** + `log.warn` 告警（含客户端 IP），HTTP 响应仍为 200。user 模式写 `user_id=sub`、`visitor_id=''`；visitor 模式写 `user_id=0`、`visitor_id=sub`（`visitor_id` 列 `NOT NULL DEFAULT ''`，user 模式写空串无需迁移）。
 
 逻辑：
 - 根据 action 分流：
   - `login` → 写入 `t_login_log`
   - 其余 → 写入 `t_video_action_log`（含 videoId）
 - 服务端解析客户端真实 IP：`X-Forwarded-For` 首个地址 → `X-Real-IP` → `remoteAddr`（nginx 已配置透传）
-- `visitorId`、`ip` 随日志写入两张表
-- **`exposure` 额外实时写入 Redis ZSet**（`user:exposure:{userId}` 或 `visitor:exposure:{visitorId}`，score=秒级时间戳），供推荐侧去重；先落库后写 Redis，Redis 失败不影响日志
+- `visitor_id`、`ip` 随日志写入两张表
+- **`exposure` 额外实时写入 Redis ZSet**（`user:exposure:{userId}` 或 `visitor:exposure:{visitorId}`，score=秒级时间戳），供推荐侧去重；身份来自 token 解析，解析失败则曝光 ZSet 也不写；先落库后写 Redis，Redis 失败不影响日志
 - `@Async` 异步写入。**仅写日志，不做任何计数或统计。**
 
 #### 12. 上报分享（分享表）
 ```
 POST /api/log/share
+Authorization: Bearer <token>（可选，缺失仍 200）
 ```
 请求：
 ```json
 {
-  "userId": 1,
   "videoId": 1,
   "shareId": "0022a17",
-  "visitorId": "访客ID（api.js 自动附带）",
   "entrySource": "业务入口归类（预留，现在传空串）",
   "scene": "微信原始场景值（预留，现在不传）"
 }
 ```
 响应：`{ "code": 200 }`
 
+- 分享者 `user_id`/`visitor_id` 从 token payload 解析（契约同 action 端点：不验签，解析失败不入库 + warn）
 - 只写 `t_share_log`（分享归因）；分享次数不再统计（t_video_stat 仅保留播放数）
 - `shareId` 为空 → 忽略不入库；`@Async` 异步写入；IP 解析同 action 端点
 
 #### 13. 上报点击分享卡片（点击卡片表）
 ```
 POST /api/log/share-click
+Authorization: Bearer <token>（可选，缺失仍 200）
 ```
 请求：
 ```json
 {
-  "userId": 3,
   "videoId": 2,
   "shareId": "0022a17",
   "shareUser": 1,
   "shareVisitor": "",
-  "visitorId": "访客ID（api.js 自动附带）",
   "entrySource": "share_card",
   "scene": 1007
 }
 ```
 响应：`{ "code": 200 }`
 
+- 点击者 `user_id`/`visitor_id` 从 token payload 解析（契约同 action 端点：不验签，解析失败不入库 + warn）
 - 只写 `t_share_click_log`（卡片进入归因，不写 t_video_action_log；卡片视频实际播放走正常 exposure/play 上报）
-- `videoId`/`shareUser`/`shareVisitor` 为卡片（分享者）侧数据：share_id 解析成功按 flag 填充，解析失败分别为 0/0/空串；`shareId` 原样保留
+- `videoId`/`shareUser`/`shareVisitor` 为卡片（分享者）侧数据：share_id 解析成功按 flag 填充，解析失败分别为 0/0/空串；`shareId` 原样保留（归因字段，非身份字段，保留在请求体）
 - `shareId` 为空 → 忽略不入库；`@Async` 异步写入；IP 解析同 action 端点
 
 ---
@@ -900,22 +905,29 @@ job:
 
 ### 1. 用户服务 (8081)
 
-登录时序（微信官方：openId 只能由服务端换取）：
+登录时序（微信官方：openId 只能由服务端换取；一次请求内部决策）：
 ```
-小程序 wx.login() → code → POST /api/user/login → 服务端 jscode2session → 真实 openId
+小程序 wx.login() → code → POST /api/user/login
+  → code 非空 → 服务端 jscode2session → 真实 openId → 查/建 t_user → 签发 user token
+  → 微信失败或 code 为空 → 后端生成 visitorId → 签发 visitor token
+  → 双失败（visitorId 生成失败）→ HTTP 401
 ```
 
 组件：
 ```
 config/WechatProperties       # wechat.* 配置: appid/secret/超时（环境变量注入，带默认值）
+config/AuthProperties         # mini-spread.auth.*: secret / user-token-ttl-seconds(7天) / visitor-token-ttl-seconds(24h) / visitor-id-length(12)
+config/JwtUtil                # JWT 签发（jjwt 0.12，HS256，claims: sub/type/exp；type=user|visitor）
 service/WechatService         # 调微信 jscode2session，RestTemplate 超时可配
-exception/WechatApiException  # 微信调用失败业务异常（code 无效/secret 错误/超时等）
-controller/UserController     # 凭证校验 + 业务错误返回 {code:500, message}
+exception/WechatApiException  # 微信调用失败业务异常（code 无效/secret 错误/超时等）→ 仅此类回落 visitor
+exception/TokenIssueException # 凭证签发失败（visitorId 生成失败等）→ Controller 返回 HTTP 401
+controller/UserController     # 一次请求内部决策签发 token；双失败返回 401 {code:401, message}
 service/UserServiceImpl
-  → WechatService.getOpenId(code)   ← 真实 openId
+  → code 非空 → WechatService.getOpenId(code)   ← 真实 openId
   → userMapper.selectOne(openId)
   → null? → new User(openId) → insert → isNew=true
-  → return LoginResponse(userId, openId, isNew)
+  → 签发 user token → LoginResponse(token, isNew)
+  → 微信失败 / code 为空 → SecureRandom 生成 visitorId → 签发 visitor token → LoginResponse(token, null)
 ```
 
 ### 2. 视频管理服务 (8082)
@@ -1074,6 +1086,9 @@ NGINX_SSL_CERT_KEY=/etc/nginx/ssl/api.example.com.key
 ADMIN_USERNAME=admin
 ADMIN_PASSWORD=<密码>
 JWT_SECRET=<JWT密钥>
+
+# 小程序端 JWT 鉴权（与上面的 JWT_SECRET 管理端使用不同的随机值）
+MINI_SPREAD_AUTH_SECRET=<随机密钥>
 ```
 
 **服务配置分层（每个服务 2 个配置文件，以 video-admin-service 为例）：**
@@ -1084,9 +1099,14 @@ JWT_SECRET=<JWT密钥>
 ### 3. 视频推荐服务 (8083)
 
 ```
+config/AuthInterceptor        # 拦截 /api/video/**（WebMvcConfig 注册）: 校验 Bearer token
+                              #   → 解析 sub/type 注入 request attribute（authUserId/authVisitorId/authType）
+config/JwtUtil                # 验签解析（jjwt 0.12；过期由 jjwt 判定 ExpiredJwtException → 401）
+config/AuthProperties         # mini-spread.auth.secret（与 user-service 共用同一密钥）
 RecommendController
   GET /api/video/recommend
-    → recommendService.getRecommend(userId, page, size, visitorId)
+    → 身份从 request attribute 取（拦截器解析，非请求参数）
+    → recommendService.getRecommend(userId, page, size, visitorId, shareId)
       步骤① 召回（只读 Redis）:
         → recallManager.recall() → 召回策略合并去重（视频 ID）
         → 并发读取 4 份去重 ZSet（user/visitor × exposure/history）→ 合并去重
@@ -1105,8 +1125,11 @@ RecommendController
 ### 4. 日志服务 (8084)
 
 ```
+util/TokenPayloadParser        # 解析 Authorization Bearer token payload 取 sub/type（Base64+Jackson，不验签不验过期；
+                               #   失败返回 null → 调用方不入库 + log.warn，HTTP 仍 200；log-service 无 auth 配置）
 LogController
   POST /api/log/action
+    → TokenPayloadParser.parse(Authorization) → 身份（user → userId=sub, visitor_id=''；visitor → userId=0, visitor_id=sub）
     → logService.process(userId, videoId, action, visitorId, ip)
       → 根据 action 类型路由到不同表:
         action = "login"  → loginLogMapper.insert(new LoginLog(userId, visitorId, ip))
@@ -1229,17 +1252,15 @@ module.exports = {
   // wx.request 超时（毫秒）
   requestTimeout: 10000,
 
-  // 拿取 userId 总尝试次数（每次失败重试前重新 wx.login 取新 code）
+  // 启动自动流程获取凭证的轮数上限（每轮失败重试前重新 wx.login 取新 code）
   loginAttempts: 2,
 
-  // 拦截态手动重试轮数上限（超过后本次打开永久拦截，下次打开重置）
-  manualRetryLimit: 2,
+  // 每次打开小程序的登录请求总硬上限（启动 + 401 重登 + 手动重试共用计数器；
+  // 达到后本次打开永久拦截不再发登录请求，下次打开重置）
+  maxLoginAttemptsPerSession: 5,
 
   // 推荐接口每页请求条数（feed 流分页 size）
   feedSize: 4,
-
-  // 访客ID长度（BASE62 字符数，12 位 ≈ 71bit 熵）
-  visitorIdLength: 12,
 
   // share_id 版本号（0-f 单字符 hex；仅生成时使用，格式演进时递增；
   // 解析按 share_id 内 version 字段分发，旧版本持续支持，未知版本报错）
@@ -1247,16 +1268,15 @@ module.exports = {
 }
 ```
 
-### utils/visitor.js（访客ID）
+### utils/token.js（登录凭证）
 
 ```js
-// 首次启动生成访客ID并持久化到 Storage（先判断已有，没有再生成）
-// 字符集: BASE62（0-9A-Za-z），长度由 config.visitorIdLength 配置（默认 12）
-// 随机源: 仅 wx.getRandomValues（加密安全，基础库 2.20.1+），无 Math.random 兜底
-// 拒绝采样消除模偏差（字节 ≥248 丢弃）
-// ensureVisitorId(): 已有直接返回，无则生成并 setStorageSync('visitorId')
-//   （Promise 永不 reject；生成失败/API 不存在 → resolve ''，visitorId 保持为空，业务不受影响）
-// getVisitorId():    读取已存储的访客ID（同步）
+// Storage 只存一个 key: 'token'（JWT）；userId/visitorId 一律不持久化，按需从 token payload 解码
+// saveToken(token) / clearToken()   — Storage 读写 + 内存缓存（身份缓存随 token 变化失效）
+// getToken()                        — 读 token（Storage + 内存缓存）
+// decodeToken(token)                — 解 base64url payload → {sub, type}（纯函数、不验签，
+//                                      只读自己的 token；解析失败返回 null）
+// getIdentity()                     — 解码 + 内存缓存，供 share_id 生成复用
 ```
 
 ### utils/shareId.js（分享ID）
@@ -1268,8 +1288,9 @@ module.exports = {
 // - user 段: flag=0 为 user_id 的 hex；flag=1 为 visitor_id 原样（BASE62，含 g-z，不能按 hex 校验）
 // - video 段: video_id 的 hex；ts 段: 10 位十进制秒级时间戳的 hex（实际 8-9 位）
 // - 长度位均为 1 位 hex（段长 1-15）
-// generateShareId({ userId, visitorId, videoId, ts }): userId 优先，否则 visitorId，两者皆空失败；
-//   ts 默认当前秒级时间戳；失败返回 '' 并 console.error（不抛异常）
+// generateShareId({ videoId, ts? }): 身份从当前 token 解码（type=user → flag=0 + userId；type=visitor → flag=1 + visitorId），
+//   不再接收外部传入的 userId/visitorId 参数；无 token/解码失败 → 返回 '' 并 console.error（不抛异常）；
+//   ts 默认当前秒级时间戳
 // parseShareId(shareId): 严格按位解析，任何不符合要求 → 失败返回 null 并 console.error（不抛异常）；
 //   成功返回 { version, userFlag, userId, visitorId, videoId, ts }（flag=0 时 visitorId 为 null，反之亦然）
 // 校验规则: 段长 1-15、id 为正整数且 ≤ 2^53-1（生成侧）、hex 段无前导 0、ts 还原后为 10 位十进制、
@@ -1292,49 +1313,54 @@ module.exports = {
 
 ```js
 // 统一 call(method, path, data)
-// - 自动携带访客ID: GET 拼 URL 参数，POST 进 body（调用方零改动）
-// - wx.request 带 timeout（config.requestTimeout）
+// - 自动附 Authorization: Bearer <token>（实时读 utils/token.js）；不再附带任何明文身份参数
+// - 401 处理（/api/user/login 自身除外）: 清 token → 调 app.runLoginFlow 静默重登（防抖:
+//   并发 401 共享同一个重登 Promise）→ 重登成功（拿到新 token）后原请求自动重试一次；
+//   重登失败原样 reject；重登是否发起由状态机会话限额决定（限额耗尽 → 直接 BLOCKED_PERMANENT）
+// - /api/user/login 自身的 401 不触发自动重登（重试由状态机 loginAttempts 控制，避免重入）
+// - 非 401 错误逻辑不变（statusCode===200 && code===200 判定）
 function call(method, path, data) {
   return new Promise((resolve, reject) => {
-    const visitorId = visitor.getVisitorId()
-    let url = config.baseUrl + path
-    let body = data
-    if (visitorId) {
-      if (method === 'GET') url += (path.indexOf('?') >= 0 ? '&' : '?') + 'visitorId=' + visitorId
-      else body = Object.assign({}, data, { visitorId: visitorId })
-    }
-    wx.request({ url, method, data: method === 'GET' ? undefined : body, timeout: ... })
+    const currentToken = token.getToken()
+    const header = { 'Content-Type': 'application/json' }
+    if (currentToken) header.Authorization = 'Bearer ' + currentToken
+    wx.request({ url: config.baseUrl + path, method,
+      data: method === 'GET' ? undefined : data,
+      timeout: config.requestTimeout, header, ... })
   })
 }
 ```
 
-### app.js（启动 + 登录流程）
+### app.js（启动 + 登录流程，冷启动与 401 重登共用状态机）
 
 ```js
 onLaunch:
-  runLoginFlow()   // 每次打开走一遍（不再启动时先确保 visitorId）
+  runLoginFlow(false)   // 每次打开走一遍（不再有独立的 user 登录 / visitor 注册两次请求）
 
-runLoginFlow()（启动与手动重试共用，防重入）:
-  1. 查缓存 userId → 命中直接恢复（跳过网络获取，不产生登录日志）→ 终态
-  2. 未命中 → 串行 attemptLogin()，最多 loginAttempts(2) 次
-       wx.login → code → POST /api/user/login
-       成功: 存 globalData + Storage + reporter.report(userId, null, 'login')  // 写 t_login_log
-       失败: 继续下一次（code 一次性，每次重试重新 wx.login）
-  3. 均失败 → 获取 visitorId（先查缓存，没有再生成）
-       有 visitorId → visitorId 模式（终态: 本次打开不再尝试 userId）
-       两者皆无 → 拦截:
-         启动自动流程 → BLOCKED（手动重试计数清零），页面提示"请求异常，请稍后重试"+"再试一次"
-         手动重试   → 计数 +1；< manualRetryLimit(2) 保持 BLOCKED；
-                      ≥ manualRetryLimit(2) → BLOCKED_PERMANENT（按钮置灰，本次打开永久拦截）
+runLoginFlow(isManualRetry)（启动自动流程 / 拦截态手动重试 / api.js 401 重登共用，防重入）:
+  1. 查缓存 token → 命中直接恢复（跳过网络获取，不校验 exp，401 时再重登）→ 终态
+  2. 未命中 → 串行 attemptLogin()，最多 loginAttempts(2) 轮（每轮重新 wx.login 取新 code）
+       wx.login → code → 单次请求 POST /api/user/login {code}
+       （服务端内部决策: user 优先，失败回落 visitor，见「一、用户服务」）
+       成功: saveToken + 上报 login 日志（仅 type=user，reporter.report(0, 'login')）+ 解锁拦截态
+       失败: 继续下一轮（code 一次性，每次重试重新 wx.login）
+  3. 全部失败且无 token → 拦截（判定条件由「userId 与 visitorId 皆无」改为「无 token」）
+       限额未耗尽 → BLOCKED（"请求异常，请稍后重试"+"再试一次"）
+       限额耗尽   → BLOCKED_PERMANENT（按钮置灰，本次打开不再发起登录请求，下次打开重置）
 
-userId 状态机（4 态）:
-  LOGGED_IN          — 终态: 已拿到 userId（缓存恢复或网络获取成功）
-  VISITOR            — 终态: userId 无但有 visitorId，正常刷视频（推荐仅靠 visitorId 去重）
-  BLOCKED            — 拦截态: 两者皆无，可手动重试（≤ manualRetryLimit 轮）
-  BLOCKED_PERMANENT  — 永久拦截态: 手动重试耗尽，本次打开不再尝试（下次打开重置）
+凭证状态机（3 态）:
+  有 token      — 终态: 缓存恢复或获取成功（身份类型由 decodeToken().type 区分，不参与流程分支）
+  BLOCKED            — 拦截态: 无 token，可手动重试（额度 = 会话剩余限额）
+  BLOCKED_PERMANENT  — 永久拦截态: 登录请求达到本次打开总硬限额，不再尝试（下次打开重置）
 
-拦截态"再试一次"（retryLogin）: 重走 runLoginFlow 完整链路（含缓存复查、visitorId 重试生成）
-  成功 → 解锁；失败 → 计数 +1；计数耗尽 → 按钮置灰，下次冷启动重置
+登录次数限额（每次打开硬上限）:
+  _loginAttemptCount 随冷启动清零；每次发出登录请求（启动自动 / 401 触发 / 手动"再试一次"）计数 +1，
+  **成功后不清零**（防「成功 → 马上 401 → 再重登」循环绕过限额）；达到 maxLoginAttemptsPerSession(5)
+  → 本次打开不再发起任何登录请求，直接 BLOCKED_PERMANENT（按钮置灰），下次打开重置。
+  启动自动流程每轮失败后最多 loginAttempts 轮即进入 BLOCKED（不等耗尽总预算），但已发出的请求照常计数；
+  手动重试额度 = 会话剩余额度（剩余 > 0 按钮可用）
+
+拦截态"再试一次"（retryLogin）: 重走 runLoginFlow 完整链路（含缓存复查）
   拦截态由 app 通知首页（onLoginBlocked / onLoginBlockedPermanently / onLoginReady 回调）
 
 （无 onShow 补偿、无轮询；onHide/onShow 钩子已删除）
@@ -1343,14 +1369,14 @@ userId 状态机（4 态）:
 ### utils/reporter.js
 
 ```js
-function report(userId, videoId, action) {
-  // login 与视频无关，videoId 传 null；userId 可为空（visitorId 模式），所有行为均上报
-  // visitorId 由 api.js 自动携带，无需手动传
-  api.call('POST', '/api/log/action', { userId, videoId: videoId || 0, action })
+function report(videoId, action) {
+  // login 与视频无关，videoId 传 0；身份（userId/visitorId）由服务端从 Authorization token payload 解析，
+  // 客户端零改动传递身份
+  api.call('POST', '/api/log/action', { videoId: videoId || 0, action })
 }
-// reportShare({ userId, videoId, shareId, entrySource })
+// reportShare({ videoId, shareId, entrySource })
 //   → POST /api/log/share 写 t_share_log（分享次数不再统计）
-// reportShareClick({ userId, videoId, shareId, shareUser, shareVisitor, entrySource, scene })
+// reportShareClick({ videoId, shareId, shareUser, shareVisitor, entrySource, scene })
 //   → POST /api/log/share-click 写 t_share_click_log
 //   （videoId/shareUser/shareVisitor 为卡片（分享者）侧数据，解析失败分别为 0/0/''）
 // 均静默失败（catch 忽略），上报不阻塞 UI
@@ -1360,7 +1386,7 @@ function report(userId, videoId, action) {
 
 | 文件 | 职责 |
 |------|------|
-| `pages/index` | swiper 纵向视频流，触底加载，切换时上报曝光；无 userId 也加载推荐（仅 visitorId 去重）；每次加载实时读最新 userId（加载更多自然带上）；userId 与 visitorId 皆无时展示"请求异常，请稍后重试"拦截视图（"再试一次"按钮，手动重试超限后按钮置灰；app 通知进入/解锁） |
+| `pages/index` | swiper 纵向视频流，触底加载，切换时上报曝光；请求身份由 api.js 自动附的 token 承载（页面不拼身份参数）；无 token 时展示"请求异常，请稍后重试"拦截视图（"再试一次"按钮，会话限额耗尽后按钮置灰；app 通知进入/解锁） |
 | `components/video-card` | 播放/暂停切换（抖音式：暂停居中 ▶、点画面暂停）、封面、拖拽进度条 + 时间显示（seek）、标题单行截断 + 底部渐变遮罩（标题底边与分享图标底边对齐） |
 | `components/action-bar` | 分享按钮（`button open-type="share"` 调起微信分享面板，触发页面 onShareAppMessage；微信转发图标 + 「分享」标签，无计数展示；button 为原生组件，框架默认宽度需 `.action-bar .action-item` 双类选择器提权重置） |
 
@@ -1368,10 +1394,10 @@ function report(userId, videoId, action) {
 
 | 操作 | 调用 |
 |------|------|
-| 登录 | `api.call('POST', '/api/user/login', {code})` + `reporter.report(userId, null, 'login')`（获取链路见 app.js 状态机） |
-| 加载推荐视频流 | `api.call('GET', '/api/video/recommend?userId=...&page=...&size=...')`（无 userId 不传该参数；api.js 自动附 visitorId，参与曝光/下发去重合并过滤） |
-| 滑动曝光 | `reporter.report(userId, videoId, 'exposure')`（log-service 实时写 Redis 曝光 ZSet；visitorId 模式 userId 为空仍上报） |
-| 播放 | `reporter.report(userId, videoId, 'play')`（visitorId 模式 userId 为空仍上报） |
+| 登录 | `api.call('POST', '/api/user/login', {code})`（一次请求，服务端决策签发 user/visitor token）+ type=user 时 `reporter.report(0, 'login')`（获取链路见 app.js 状态机） |
+| 加载推荐视频流 | `api.call('GET', '/api/video/recommend?page=...&size=...')`（身份由 api.js 自动附的 `Authorization: Bearer <token>` 承载，服务端从 token 取 userId/visitorId 参与曝光/下发去重） |
+| 滑动曝光 | `reporter.report(videoId, 'exposure')`（log-service 从 token 解析身份写日志 + 实时写 Redis 曝光 ZSet） |
+| 播放 | `reporter.report(videoId, 'play')`（身份由服务端从 token 解析） |
 | 分享 | 按钮 tap → 微信分享面板；页面 `onShareAppMessage` 生成 share_id → `reporter.reportShare(...)` 写分享表 → 卡片 `{title: '<标题>', path: '/pages/index/index?share_id=...', imageUrl: 合成分享图}`（分享次数不再统计）。合成图 = 封面右下角「N人看过」半透明胶囊角标（微信 API 不支持文字叠加，`utils/shareImage.js` 用隐藏 canvas 2d 预生成 5:4 图，当前视频出现时异步合成并按 videoId 缓存；playCount=0 或合成失败回退原封面；需将 CDN 域名加入 downloadFile 合法域名） |
 | 点击分享卡片进入 | 首页 onLoad 识别入口（query 含 share_id）→ 登录状态机就绪后：parseShareId 严格校验 → `reporter.reportShareClick(...)` → `GET /api/video/info?videoId=` 卡片视频置首（失败忽略）→ `GET /api/video/recommend?shareId=` 列表追加其后（热启动经 onShow 接管，同一入口不重复执行） |
 
@@ -1381,31 +1407,32 @@ function report(userId, videoId, action) {
 
 ```
 1. 小程序启动
-   runLoginFlow（详见「微信小程序前端设计」章节，每次打开走一遍）:
-     查缓存 userId → 命中直接恢复（无登录日志）
-     未命中 → 页面首屏推荐请求与曝光上报先于身份获取完成，无 userId/visitorId（后端对无身份写入已兜底，仅影响去重效果与首条日志的 visitor_id 字段）
-     未命中 → 串行尝试获取，最多 loginAttempts(2) 次 wx.login → 用户服务 :8081 POST /api/user/login
-       → 服务端调 jscode2session → 真实 openId
-       → 新用户 INSERT t_user → 返回 userId + isNew
-       → 上报 login 日志（t_login_log，含 visitor_id/ip）
-     均失败 → 获取 visitorId（先查缓存，没有再生成）→ 有则 visitorId 模式进视频流
-     两者皆无 → 拦截态提示"请求异常，请稍后重试"，"再试一次"手动重试 ≤ manualRetryLimit(2) 轮
-       超限 → 本次打开永久拦截（按钮置灰），下次打开重新走流程
+   runLoginFlow（详见「微信小程序前端设计」章节，每次打开走一遍，冷启动与 401 重登共用）:
+     查缓存 token → 命中直接恢复（无登录日志，不校验 exp，401 时再重登）→ 终态
+     未命中 → 串行尝试获取，最多 loginAttempts(2) 轮 wx.login 取 code
+       → 单次请求用户服务 :8081 POST /api/user/login {code}，服务端内部决策:
+         code 有效 → jscode2session → 真实 openId → 新用户 INSERT t_user → 签发 user token（7 天）→ {token, isNew}
+         code 为空/微信失败 → 后端生成 visitorId → 签发 visitor token（24 小时）→ {token}
+         双失败 → HTTP 401
+       → 成功 saveToken（仅存 token，身份按需从 payload 解码）；type=user 时上报 login 日志（t_login_log）
+     全部失败且无 token → 拦截态提示"请求异常，请稍后重试"，"再试一次"手动重试（额度 = 会话剩余限额）
+       登录请求达到本次打开总限额 maxLoginAttemptsPerSession(5) → 本次打开永久拦截（按钮置灰），下次打开重新走流程
 
 2. 进入首页
-   视频推荐服务 :8083 GET /api/video/recommend（api.js 自动附 visitorId）
+   视频推荐服务 :8083 GET /api/video/recommend（api.js 自动附 Authorization: Bearer <token>，身份由服务端从 token 解析）
      → 并发读取 4 份去重数据（user/visitor × exposure/history ZSet）→ 合并去重
      → 召回候选 → 过滤 history → 取前 size 个
      → SELECT t_video_info v LEFT JOIN t_video_stat s ON v.id=s.id
        WHERE v.id IN (...) AND v.status=1 补全（计数 COALESCE 兜底 0）
-     → 异步 ZADD user:history:{userId}（无 userId 用 visitor:history:{visitorId}）+ 容量裁剪 + TTL 续期
+     → 异步 ZADD user:history:{userId}（无 userId 用 visitor:history:{visitorId}，身份来自 token）+ 容量裁剪 + TTL 续期
      → 返回列表（视频/封面 URL 指向 CDN）
 
 3. 用户行为上报
-   日志服务 :8084 POST /api/log/action（携带 visitorId；服务端解析客户端真实 IP）
-     → action="login"  → INSERT t_login_log（visitor_id, ip）
-     → 其他(action+videoId) → INSERT t_video_action_log（visitor_id, ip）
-     → action="exposure" → 额外实时写 Redis ZSet user/visitor:exposure:{id}（score=秒级时间戳，容量 500，TTL 7 天）
+   日志服务 :8084 POST /api/log/action（身份从 Authorization token payload 解析，不验签不验过期；服务端解析客户端真实 IP）
+     → 身份解析失败 → 不入库 + warn（HTTP 仍 200）
+     → action="login"  → INSERT t_login_log（user_id/visitor_id 取自 token 解析）
+     → 其他(action+videoId) → INSERT t_video_action_log（user_id/visitor_id 取自 token 解析）
+     → action="exposure" → 额外实时写 Redis ZSet user/visitor:exposure:{id}（身份来自 token 解析；score=秒级时间戳，容量 500，TTL 7 天）
 
 4. 管理员登录
    管理后台 → :8082 POST /api/admin/login → 返回 JWT token
@@ -1437,7 +1464,7 @@ function report(userId, videoId, action) {
 
    点击卡片进入: 好友点击分享卡片 → 小程序启动（scene=1007/1008/1044，query 含 share_id）
      热启动（已在运行中被卡片拉起）onLoad 不重跑，由 onShow 接管：识别新 share_id 后重置 feed 重新走卡片流程，同一入口不重复执行
-     → 首页识别卡片进入，暂不加载推荐 → app.js 登录状态机（缓存恢复/wx.login/visitorId 兜底/拦截）
+     → 首页识别卡片进入，暂不加载推荐 → app.js 登录状态机（缓存恢复 token / 单次凭证请求 user 优先 visitor 回落 / 拦截）
      → 身份就绪（onLoginReady）→ parseShareId 严格校验（仅前端格式校验，防坏数据不防伪造；
         解析出的是分享者数据，与当前用户身份严格区分）
      → POST /api/log/share-click → t_share_click_log（卡片 video_id，解析失败为 0）
@@ -1545,15 +1572,17 @@ cd frontends/video-admin-web && npm install && npm run dev
 
 ```bash
 # 检查 5 个服务健康状态
-curl -X POST http://localhost:8081/api/user/login -H 'Content-Type: application/json' -d '{"code":"x"}'  # 用户服务（无 actuator，用业务接口验证；返回业务错误码即说明服务已起）
-curl http://localhost:8083/api/video/recommend?userId=1&page=1  # 推荐服务
+# 先拿 token（code 为空/无效回落 visitor token，返回 {code:200, data:{token}} 即说明用户服务已起）
+TOKEN=$(curl -s -X POST http://localhost:8081/api/user/login -H 'Content-Type: application/json' -d '{}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8083/api/video/recommend?page=1&size=4'  # 推荐服务（需 token，缺/坏/过期 → HTTP 401）
 curl http://localhost:8082/api/admin/video/list?page=1  # 管理服务
 curl -X POST http://localhost:8084/api/log/action \
   -H 'Content-Type: application/json' \
-  -d '{"userId":1,"videoId":1,"action":"play"}'  # 日志服务
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"videoId":1,"action":"play"}'  # 日志服务（不鉴权仅解析；无 token 解析失败不入库 + warn，HTTP 仍 200）
 
 # Nginx 验证（需先配置 hosts: 127.0.0.1 api.example.com）
-curl -k https://api.example.com/api/video/recommend?userId=1
+curl -k -H "Authorization: Bearer $TOKEN" https://api.example.com/api/video/recommend?page=1
 ```
 
 ---
@@ -1674,9 +1703,9 @@ docker compose ps
 #### 8. 验证生产部署
 
 ```bash
-# 健康检查
-curl https://api.example.com/api/user/login
-curl https://api.example.com/api/video/recommend?userId=1
+# 健康检查（先拿 token: code 为空回落 visitor token）
+TOKEN=$(curl -s -X POST https://api.example.com/api/user/login -H 'Content-Type: application/json' -d '{}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+curl -H "Authorization: Bearer $TOKEN" 'https://api.example.com/api/video/recommend?page=1&size=4'  # 推荐服务需 token
 curl https://api.example.com/api/admin/video/list?page=1
 
 # 管理后台访问
@@ -1745,7 +1774,8 @@ ufw status
 | 文件上传 | 视频数据不经过 CVM（预签名 URL 直传 COS），零带宽消耗 |
 | 端口 | Nginx 80/443 对外；应用 8081-8085 仅内网 |
 | 管理端认证 | 单账号（.env 配置），JWT 24h 过期，localStorage 存储 |
-| 认证范围 | 仅 `/api/admin/**` 需 JWT；小程序接口不受影响 |
+| 认证范围 | 管理端 `/api/admin/**` 需 JWT（jjwt 0.12，24h）；小程序读取路径 `/api/video/**` 需 token（缺/坏/过期 → HTTP 401）；`/api/user/login` 免鉴权（微信失败回落 visitor，双失败 401）；上报 `/api/log/**` 不鉴权仅解析身份 |
+| 上报链路不设防 | 上报（`/api/log/**`）token 不验签不验过期，伪造上报（刷播放数/污染他人曝光 ZSet）仍可行——属接受风险；防身份伪造只覆盖读取路径（`/api/video/**`） |
 | 文件大小 | 视频 ≤ 100MB，封面 ≤ 5MB |
 | 分页限制 | 默认每页 10 条 |
 | 配置管理 | .env → Docker Compose env → Spring ${}；敏感信息不入 git |

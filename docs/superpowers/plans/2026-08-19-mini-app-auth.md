@@ -394,7 +394,7 @@ public class UserController {
 # 小程序端 JWT 鉴权（dev 默认值仅本地用；prod 强制环境变量）
 mini-spread:
   auth:
-    secret: ${MINI_SPREAD_AUTH_SECRET:minispread-dev-auth-secret}
+    secret: ${MINI_SPREAD_AUTH_SECRET:mini-spread-auth-dev-secret-0123456789abcdef}
     user-token-ttl-seconds: 604800      # user token 7 天
     visitor-token-ttl-seconds: 86400    # visitor token 24 小时
     visitor-id-length: 12               # 后端生成 visitorId 长度（BASE62）
@@ -777,7 +777,7 @@ public class RecommendController {
 
 ```yaml
   auth:
-    secret: ${MINI_SPREAD_AUTH_SECRET:minispread-dev-auth-secret}  # 小程序 JWT 验签密钥（与 user-service 一致）
+    secret: ${MINI_SPREAD_AUTH_SECRET:mini-spread-auth-dev-secret-0123456789abcdef}  # 小程序 JWT 验签密钥（与 user-service 一致）
 ```
 
 `application-prod.yml`（同样位置）：

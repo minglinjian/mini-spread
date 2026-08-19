@@ -4,23 +4,20 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 
 /**
- * 登录响应 — 返回用户信息和新老用户标识
+ * 登录响应 — 只返回 token 与是否新用户
+ * 身份与类型都在 token claims 中，客户端按需解码，响应不与 token 冗余
  */
 @Data
 @AllArgsConstructor
 public class LoginResponse {
-    /**
-     * 用户ID
-     */
-    private Long userId;
 
     /**
-     * 微信真实 openId（服务端 jscode2session 换取）
+     * 登录凭证（JWT）：user token / visitor token
      */
-    private String openId;
+    private String token;
 
     /**
-     * 是否为新用户（首次登录）
+     * 是否为新用户（仅 user 模式返回，visitor 模式为 null）
      */
     private Boolean isNew;
 }
