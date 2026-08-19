@@ -18,3 +18,4 @@ config/ssl/
 # Claude / Superpowers
 .claude/
 .superpowers/
+docs/superpowers/

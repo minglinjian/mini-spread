@@ -117,6 +117,7 @@ Node.js ≥ 20.19（Vite 8 要求）。
 
 - `docs/design.md` 是唯一"当前设计态"的总设计文档，架构变化后更新它；过程性 spec/plan 写入 `docs/superpowers/{specs,plans}/` 按 `YYYY-MM-DD-<topic>.md` 归档，**不要**合并回 design.md。
 - `docs/superpowers/` 为过程性归档（已落地设计的历史记录，状态已标注「已实现」），一律以 design.md 为准；已作废的旧设计归档已删除。
+- `docs/superpowers/` 是本地开发中间过程，**不提交 git**（已 gitignore，commit 本身即修改记录）。
 
 ### 密钥与环境变量
 
