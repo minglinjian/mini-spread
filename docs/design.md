@@ -300,6 +300,12 @@ openssl req -x509 -newkey rsa:2048 \
 
 **生产部署：** 推荐在 CDN 层面做 HTTPS 终止（腾讯云 CDN 免费证书），源站 Nginx 仅监听 80 端口。如仍需 Nginx 直接处理 HTTPS，替换真实证书到 `config/ssl/` 目录。
 
+### 上游动态解析（防容器重建 502）
+
+后端容器名经 Docker 内置 DNS 动态解析（`resolver 127.0.0.11 valid=30s ipv6=off` + 变量式 `proxy_pass`），而非 `upstream` 块（该写法在 nginx 启动时缓存容器 IP，后端容器重建换 IP 后旧 IP 失效 → 502）。变量式解析按 30 秒 TTL 重新查询，`docker compose up -d --build` 重建后端容器后**无需重启 nginx**。
+
+> 代价：变量式 proxy_pass 不支持 upstream keepalive 长连接（本项目未启用 keepalive，无影响）；DNS 查询为 Docker 守护进程内置（127.0.0.11）本机回环，每容器名每 30 秒至多一次，开销可忽略。
+
 ### 批量上传（双模式，与 CVM 解耦）
 
 批量上传页提供两个 Tab，均使用 CSV 格式输入，文件与 CVM 服务器无耦合：
