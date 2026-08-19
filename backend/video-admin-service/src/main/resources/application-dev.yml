@@ -32,6 +32,8 @@ mini-spread:
     region: ${COS_REGION:ap-guangzhou}
     bucket: ${COS_BUCKET:}
     cdn-domain: ${COS_CDN_DOMAIN:}
+  cdn:
+    auth-key: ${MINI_SPREAD_CDN_AUTH_KEY:}  # CDN TypeD 鉴权密钥（与 CDN 控制台一致；空 = 启动失败，fail-fast）
 
 admin:
   username: ${ADMIN_USERNAME:admin}

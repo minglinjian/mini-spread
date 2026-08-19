@@ -7,6 +7,7 @@ import com.minispread.admin.mapper.VideoMapper;
 import com.minispread.admin.service.VideoAdminService;
 import com.minispread.admin.config.CosConfig;
 import com.minispread.admin.storage.CosStorageService;
+import com.minispread.admin.util.CdnUrlSigner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -45,6 +46,7 @@ public class VideoAdminServiceImpl implements VideoAdminService {
     private final CosStorageService cosStorageService;
     private final CosConfig cosConfig;
     private final COSClient cosClient;
+    private final CdnUrlSigner cdnUrlSigner;
 
     /**
      * 准备上传 — 生成 COS key 和预签名 URL
@@ -164,11 +166,10 @@ public class VideoAdminServiceImpl implements VideoAdminService {
         List<Video> records = videoMapper.selectPageWithSearch(id, tl, cl, status, offset, size);
         long total = videoMapper.countWithSearch(id, tl, cl, status);
 
-        // 组装 CDN URL（CDN 回源鉴权访问私有 bucket）
-        String cdn = cosConfig.getCdnDomain();
+        // 组装 CDN URL（CDN 回源鉴权访问私有 bucket，URL 带 TypeD 鉴权签名防盗链）
         for (Video v : records) {
-            v.setCoverUrl(cdn + "/" + v.getCoverPath());
-            v.setVideoUrl(cdn + "/" + v.getVideoPath());
+            v.setCoverUrl(cdnUrlSigner.sign(v.getCoverPath()));
+            v.setVideoUrl(cdnUrlSigner.sign(v.getVideoPath()));
         }
 
         Map<String, Object> result = new HashMap<>();

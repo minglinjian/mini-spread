@@ -8,9 +8,9 @@ import com.minispread.recommend.entity.Video;
 import com.minispread.recommend.mapper.VideoMapper;
 import com.minispread.recommend.recall.RecallManager;
 import com.minispread.recommend.service.RecommendService;
+import com.minispread.recommend.util.CdnUrlSigner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -26,7 +26,7 @@ import java.util.stream.Collectors;
  * 步骤①.5 特征过滤（只读 Redis）: 分批 MGET video:feature:{id}，
  *          cate ∈ valid-cates 白名单过滤（fail-closed），取前 2*size 个
  * 步骤②   补全（读 MySQL）: 按 ID 查 t_video_info（JOIN t_video_stat 取计数，
- *          status=1 复核）→ 按召回顺序重排 → 取前 size → 拼 CDN URL
+ *          status=1 复核）→ 按召回顺序重排 → 取前 size → 拼 CDN URL（TypeD 鉴权签名）
  */
 @Slf4j
 @Service
@@ -37,9 +37,7 @@ public class RecommendServiceImpl implements RecommendService {
     private final VideoCache videoCache;
     private final RecallManager recallManager;
     private final RecallProperties props;
-
-    @Value("${mini-spread.cdn-domain}")
-    private String cdnDomain;
+    private final CdnUrlSigner cdnUrlSigner;
 
     /**
      * 获取个性化推荐
@@ -75,7 +73,7 @@ public class RecommendServiceImpl implements RecommendService {
                 .map(videoMap::get)
                 .filter(Objects::nonNull)   // MySQL 中不存在/已下架的丢弃（status 复核）
                 .limit(size)                // 从剩余的视频中选取 size 个
-                .map(v -> VideoVO.from(v, cdnDomain))
+                .map(v -> VideoVO.from(v, cdnUrlSigner))
                 .collect(Collectors.toList());
 
         // 6. 下发记录只写最终下发的 id（被特征/MySQL 过滤掉的不能记入，
@@ -183,6 +181,6 @@ public class RecommendServiceImpl implements RecommendService {
         if (videos.isEmpty()) {
             return null;
         }
-        return VideoVO.from(videos.get(0), cdnDomain);
+        return VideoVO.from(videos.get(0), cdnUrlSigner);
     }
 }

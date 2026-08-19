@@ -24,7 +24,7 @@
 | 缓存 | Redis | 热门视频缓存（job-service 定时任务写入） |
 | 定时任务 | Spring `@Scheduled` | job-service 定时聚合日志 → 更新计数 → 写 Redis |
 | 服务调用 | 无 | 5 个服务完全独立，不互调 |
-| 文件存储 | 腾讯云 COS + CDN | COS 私有读写，CDN 回源鉴权后加速访问 |
+| 文件存储 | 腾讯云 COS + CDN | COS 私有读写，CDN 回源鉴权 + 下发 URL TypeD 鉴权签名防盗链 |
 | 文件上传 | 预签名 URL 前端直传 | 视频数据不经过 CVM，零带宽消耗 |
 | 反向代理 | Nginx | 统一 443 入口，HTTPS 终止，路由分发 |
 | 认证（管理端）| JWT (jjwt 0.12) | 后台登录鉴权，拦截器校验 Bearer Token |
@@ -576,9 +576,9 @@ id、title、cate 可单独或组合使用。
       {
         "id": 1, "title": "视频标题",
         "coverPath": "covers/uuid.jpg",
-        "coverUrl": "https://cdn.example.com/covers/uuid.jpg",
+        "coverUrl": "https://cdn.example.com/covers/uuid.jpg?sign=3f8a2c...&t=1755650123",
         "videoPath": "videos/uuid.mp4",
-        "videoUrl": "https://cdn.example.com/videos/uuid.mp4",
+        "videoUrl": "https://cdn.example.com/videos/uuid.mp4?sign=3f8a2c...&t=1755650123",
         "cate": "food", "keyword": "养生,食疗", "tags": "美食,健康",
         "duration": 30,
         "status": 1,
@@ -590,7 +590,7 @@ id、title、cate 可单独或组合使用。
   }
 }
 ```
-- `coverUrl` 和 `videoUrl` 由服务端拼接完整 CDN URL
+- `coverUrl` 和 `videoUrl` 由服务端拼接 CDN URL 并加 TypeD 鉴权签名（`sign`/`t` 参数）
 - 返回 `records` 包含 Video 全部字段
 
 #### 5. 修改视频信息
@@ -665,8 +665,8 @@ Authorization: Bearer <token>
   "data": {
     "list": [{
       "id": 1, "title": "视频标题",
-      "coverUrl": "https://cdn.example.com/covers/1.jpg",
-      "videoUrl": "https://cdn.example.com/videos/1.mp4",
+      "coverUrl": "https://cdn.example.com/covers/1.jpg?sign=3f8a2c...&t=1755650123",
+      "videoUrl": "https://cdn.example.com/videos/1.mp4?sign=3f8a2c...&t=1755650123",
       "duration": 30,
       "playCount": 1000
     }],
@@ -698,7 +698,7 @@ Authorization: Bearer <token>
      FROM t_video_info v LEFT JOIN t_video_stat s ON v.id = s.id
      WHERE v.status=1 AND v.id IN (2*size 个候选)
   h. Java 侧按召回顺序重排（SQL IN 不保序），取前 size 个
-  i. 拼 CDN URL → VideoVO 返回
+  i. 拼 CDN URL（TypeD 鉴权签名）→ VideoVO 返回
   j. 同步 ZADD user:history:{userId}（无 userId 用 visitor:history:{visitorId}，只写一个 key）
      —— 身份来自 token（拦截器解析）；只写最终下发的 id；容量裁剪 200 + EXPIRE（TTL 1800s，均可配置）
 
@@ -750,8 +750,8 @@ Authorization: Bearer <token>
   "code": 200,
   "data": {
     "id": 1, "title": "视频标题",
-    "coverUrl": "https://cdn.example.com/covers/1.jpg",
-    "videoUrl": "https://cdn.example.com/videos/1.mp4",
+    "coverUrl": "https://cdn.example.com/covers/1.jpg?sign=3f8a2c...&t=1755650123",
+    "videoUrl": "https://cdn.example.com/videos/1.mp4?sign=3f8a2c...&t=1755650123",
     "duration": 30, "playCount": 1000
   }
 }
@@ -938,9 +938,21 @@ service/UserServiceImpl
 
 ### 2. 视频管理服务 (8082)
 
-#### 文件存储：腾讯云 COS + CDN（私有 Bucket + CDN 回源鉴权）
+#### 文件存储：腾讯云 COS + CDN（私有 Bucket + 回源鉴权 + 下发 URL TypeD 鉴权）
 
 视频和封面存储到腾讯云 COS（对象存储），Bucket 设为私有读写，通过 CDN 回源鉴权加速访问。代码统一走 COS SDK，dev/prod 通过 Spring Profile 切换不同 COS Bucket 配置。
+
+下发 URL 防盗链：服务端返回前给 CDN URL 附加腾讯云 CDN「URL 鉴权 - 类型D」签名参数（admin-service 与 recommend-service 各自内置 `CdnUrlSigner`）：
+
+```
+URL:  https://<cdn域名>/<文件路径>?sign=<md5>&t=<十进制Unix秒>
+md5 = MD5(鉴权密钥 + 文件路径 + 时间戳)   # 参数间无分隔符，文件路径以 / 开头
+CDN 校验: t + 有效时长(控制台配置) >= 当前时间 且 md5 一致，否则 403
+```
+
+- 鉴权密钥 = 环境变量 `MINI_SPREAD_CDN_AUTH_KEY`（与 CDN 控制台主密钥一致，6~40 位字母数字），映射 `mini-spread.cdn.auth-key`；**为空则两服务启动失败**（fail-fast，防止 CDN 已开鉴权而后端忘配密钥导致所有下发 URL 静默 403）。
+- 有效时长在 CDN 控制台配置（建议 ≥ 600 秒：feed 从下发到播放有间隔，管理后台列表预览也可能停留），代码侧只生成 `t=当前时间`。
+- CDN 控制台 TypeD 时间戳格式必须选**十进制**；开启 TypeD 后 CDN 缓存自动忽略 sign/t 参数，不影响缓存命中率。
 
 ```
 CosConfig (@ConfigurationProperties "mini-spread.cos")
@@ -948,6 +960,9 @@ CosConfig (@ConfigurationProperties "mini-spread.cos")
   ├── region / bucket       → 按环境配置不同 Bucket
   ├── cdnDomain             → CDN 域名，拼接返回给前端的 URL
   └── @Bean COSClient       → 全局单例，提供 COS API 调用
+
+CdnUrlSigner (@Component, "mini-spread.cdn.auth-key")
+  └── sign(cosKey)          → 返回带 sign/t 参数的完整 CDN URL
 ```
 
 #### 上传流程：预签名 URL 前端直传
@@ -995,7 +1010,7 @@ VideoAdminController
 
   GET    /api/admin/video/list             # 分页列表 + 搜索
     → videoMapper.selectPageWithSearch()（id/title/cate/status 过滤）
-    → 拼接 CDN URL: cdnDomain + "/" + coverPath / videoPath
+    → CdnUrlSigner.sign(): CDN URL + TypeD 鉴权签名（sign/t）
 
   PUT    /api/admin/video/{id}             # 修改标题/分类/关键词/标签/封面（表单全量覆盖）
 
@@ -1048,6 +1063,7 @@ long countWithSearch(
 | `config/JwtAuthInterceptor.java` | 拦截器：校验 `Authorization: Bearer <token>` |
 | `config/WebMvcConfig.java` | 拦截器注册 + CORS 配置 |
 | `storage/CosStorageService.java` | COS 上传（封面）+ 预签名 URL 生成 |
+| `util/CdnUrlSigner.java` | CDN 下发 URL TypeD 鉴权签名（密钥空则启动失败） |
 | `controller/AuthController.java` | `POST /api/admin/login` |
 | `controller/VideoAdminController.java` | CRUD + 直传端点 |
 | `dto/PrepareUploadRequest.java` | 直传：预签名请求 |
@@ -1082,6 +1098,7 @@ COS_SECRET_KEY=xxxx
 COS_REGION=ap-guangzhou
 COS_BUCKET=mini-spread-prod-1250000000
 COS_CDN_DOMAIN=https://cdn.example.com
+MINI_SPREAD_CDN_AUTH_KEY=<CDN TypeD 鉴权密钥，与 CDN 控制台一致>
 
 # Nginx
 NGINX_SERVER_NAME=api.example.com
@@ -1122,7 +1139,7 @@ RecommendController
         → cate ∈ valid-cates 白名单过滤（fail-closed）→ 取前 2*size 个
       步骤② 补全（读 MySQL）:
         → videoMapper.selectByIdsIn(2*size 个候选) → 按召回顺序重排 → 取前 size
-        → 拼接 CDN 域名 → VideoVO
+        → CdnUrlSigner 拼 CDN 域名 + TypeD 鉴权签名 → VideoVO
         → 同步 ZADD 下发记录（只写最终下发的 id；user 优先，无 user 用 visitor，只写一个 key）
 ```
 
@@ -1759,10 +1776,12 @@ ufw status
 2. 配置 CDN 加速域名，开启**回源鉴权**（CDN 使用 COS 授权访问私有 Bucket）
 3. 获取 SecretId/SecretKey（[CAM 访问管理](https://console.cloud.tencent.com/cam/capi)）
 4. 填入 `.env` 的 `COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_CDN_DOMAIN`
+5. CDN 控制台开启**URL 鉴权（类型D）**：主密钥与 `.env` 的 `MINI_SPREAD_CDN_AUTH_KEY` 一致，时间戳格式选**十进制**，有效时长 ≥ 600 秒
+6. 填入 `.env` 的 `MINI_SPREAD_CDN_AUTH_KEY`（admin-service / recommend-service 启动必填，空则启动失败）
 
 > **私有 Bucket 访问链路**：
 > - **上传**：CVM 生成预签名 PUT URL → 前端直传 COS（SecretKey 不出 CVM）
-> - **下载/播放**：前端请求 CDN URL → CDN 回源鉴权从 COS 拉取 → 返回给客户端
+> - **下载/播放**：前端请求带 TypeD 签名参数的 CDN URL → CDN 校验 sign/t（过期或签名不符 → 403）→ 回源鉴权从 COS 拉取 → 返回给客户端
 > - COS Bucket 不对外开放，所有读请求经 CDN 鉴权访问
 
 ---
@@ -1776,7 +1795,7 @@ ufw status
 | 计数最终一致 | 由 job-service 定时任务聚合 t_video_action_log，有 5 分钟延迟 |
 | Redis 降级 | 推荐服务 Redis 读取失败降级为空集（不阻塞推荐）；日志服务曝光写入失败仅告警 |
 | 日志异步 | `@EnableAsync` + `@Async`，不阻塞前端响应 |
-| COS 安全 | Bucket 私有读写，CDN 回源鉴权访问，预签名 URL 上传 |
+| COS 安全 | Bucket 私有读写，CDN 回源鉴权访问，预签名 URL 上传；下发 CDN URL 带 TypeD 鉴权签名（`MINI_SPREAD_CDN_AUTH_KEY`，空则两服务启动失败） |
 | 文件上传 | 视频数据不经过 CVM（预签名 URL 直传 COS），零带宽消耗 |
 | 端口 | Nginx 80/443 对外；应用 8081-8085 仅内网 |
 | 管理端认证 | 单账号（.env 配置），JWT 24h 过期，localStorage 存储 |
