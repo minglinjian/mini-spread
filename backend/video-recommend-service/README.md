@@ -72,7 +72,7 @@ mini-spread:
   recommend:
     history-max-size: 200      # 下发记录 ZSet 容量
     history-ttl-seconds: 1800  # 下发记录 TTL（30 分钟）
-    valid-cates: ${MINI_SPREAD_RECOMMEND_VALID_CATES:}  # 分类白名单，空 = 拦截全部（fail-closed）
+    valid-cates: ${RECOMMEND_VALID_CATES:}  # 分类白名单，空 = 拦截全部（fail-closed）
     feature-batch-size: 100    # 特征缓存 MGET 分批大小
     recall:
       strategies:
@@ -100,7 +100,7 @@ controller/RecommendController / service/RecommendServiceImpl
 |---|---|
 | `USER_AUTH_SECRET` | 小程序 JWT 验签密钥，**必须与 user-service 完全一致** |
 | `CDN_AUTH_KEY` | CDN TypeD 鉴权密钥，**必须与 video-admin-service 一致**，空则启动失败 |
-| `MINI_SPREAD_RECOMMEND_VALID_CATES` | 分类白名单（逗号分隔），空 = 拦截全部返回空列表 |
+| `RECOMMEND_VALID_CATES` | 分类白名单（逗号分隔），空 = 拦截全部返回空列表 |
 | `COS_CDN_DOMAIN` / `MYSQL_*` / `REDIS_*` | CDN 域名 / 共享 MySQL / 共享 Redis |
 
 ## 运行
