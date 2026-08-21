@@ -1,0 +1,110 @@
+# video-recommend-service — 视频推荐服务 (:8083)
+
+小程序推荐 feed：召回**只读 Redis**，MySQL 只做补全；下发 CDN URL 带 TypeD 鉴权签名。
+
+## API
+
+### GET /api/video/recommend?page=1&size=4（核心接口）
+
+参数：
+
+- `page` — 本次会话第几次请求（客户端每次加载 +1）；不参与切片，仅记录会话请求次数，为后续内容打散/多样性策略预留
+- `size` — 每次下发条数（feed 语义）
+- `shareId` — 分享ID（可选）：仅记录与回显，不参与召回/过滤，为后续策略预留
+
+**鉴权**：`/api/video/**` 全部由 `AuthInterceptor` 校验 token（缺/非 Bearer/验签失败/过期/type 非法 → HTTP 401）。身份（`authUserId`/`authVisitorId`/`authType`）由拦截器从 token 解析注入 request attribute，**Controller 不接收明文身份参数**。`MINI_SPREAD_AUTH_SECRET` 与 user-service 共用（与管理端密钥相互独立）。
+
+响应：
+
+```json
+{ "code": 200, "data": {
+    "list": [{ "id": 1, "title": "视频标题",
+               "coverUrl": "https://cdn.example.com/covers/1.jpg?sign=...&t=...",
+               "videoUrl": "https://cdn.example.com/videos/1.mp4?sign=...&t=...",
+               "duration": 30, "playCount": 1000 }],
+    "page": 1, "size": 4, "hasMore": true } }
+```
+
+**三步流水线：**
+
+```
+步骤① 召回（只读 Redis，禁止读 MySQL）
+  a. RecallManager 按配置顺序执行召回策略（当前仅 PopularRecallStrategy: ZREVRANGE video:popular）→ 合并去重
+  b. 并发读取 4 份去重 ZSet（user/visitor × exposure/history，CompletableFuture）→ 合并为 history 集合
+  c. 用 history 过滤候选（曝光过/下发过的不再出）
+步骤①.5 特征过滤（只读 Redis）
+  d. 分批 MGET video:feature:{id}（feature-batch-size 分批）
+  e. 保留 cate ∈ valid-cates 的候选；key 缺失/解析失败/读失败 → 淘汰（fail-closed）
+     valid-cates 为空 = 拦截全部（配置必填）
+  f. 取前 2*size 个（余量：特征缓存最迟 10 分钟陈旧，下架视频靠步骤② MySQL status=1 拦截）
+步骤② 补全（读 MySQL）
+  g. SELECT v.*, COALESCE(s.play_count,0) FROM t_video_info v LEFT JOIN t_video_stat s ON v.id=s.id
+     WHERE v.status=1 AND v.id IN (2*size 个候选)
+  h. Java 侧按召回顺序重排（SQL IN 不保序），取前 size 个
+  i. CdnUrlSigner 拼 CDN URL（TypeD 签名）→ VideoVO
+  j. ZADD user:history:{userId}（无 userId 用 visitor:history:{visitorId}，只写一个 key）
+     —— 只写最终下发的 id；容量裁剪 200 + TTL 续期 1800s（均可配）
+```
+
+`hasMore` = 本页填满 size 且特征过滤后剩余数 > size（未填满返回 false，防客户端死循环翻页）。
+
+### GET /api/video/info?videoId=1（分享卡片进入）
+
+返回单个已发布视频（与推荐列表条目同构）；不存在或已下架 → code 404（HTTP 200 + 非 200 code）。同样要求有效 token。
+
+## 读写数据
+
+| Redis Key | 读写 | 说明 |
+|---|---|---|
+| `video:popular` | 读 | 热门 top100 ZSet（job-service 每 5 分钟重建） |
+| `video:feature:{videoId}` | 读 | 特征 JSON `{"cate":..,"keyword":..}`（job-service 写入，TTL 7 天） |
+| `user/visitor:exposure:{id}` | 读 | 曝光去重 ZSet（log-service 实时写入，容量 500，TTL 7 天） |
+| `user/visitor:history:{id}` | 写 | 下发去重 ZSet（容量 200，TTL 30 分钟） |
+
+- 有 userId 用 `user:` key，否则用 `visitor:` key，只写/只认一个（身份来自 token）
+- 每份去重数据读取失败独立降级为空集（不阻塞推荐）
+- MySQL 只读 `t_video_info` + `t_video_stat`（均非本服务管理）
+
+## 配置（application.yml）
+
+```yaml
+mini-spread:
+  recommend:
+    history-max-size: 200      # 下发记录 ZSet 容量
+    history-ttl-seconds: 1800  # 下发记录 TTL（30 分钟）
+    valid-cates: ${MINI_SPREAD_RECOMMEND_VALID_CATES:}  # 分类白名单，空 = 拦截全部（fail-closed）
+    feature-batch-size: 100    # 特征缓存 MGET 分批大小
+    recall:
+      strategies:
+        - name: popular         # 策略名 = RecallStrategy.name()
+          size: 100             # 该策略召回数量
+```
+
+召回策略可扩展：实现 `RecallStrategy` 接口（name + recall(size)，只读 Redis）+ 配置启用即可，`RecallManager` 自动收集所有策略 Bean。
+
+## 结构
+
+```
+config/AuthInterceptor   # 校验 /api/video/**，解析 sub/type 注入 request attribute
+config/JwtUtil           # 验签解析（jjwt 0.12；ExpiredJwtException → 401）
+config/AuthProperties    # mini-spread.auth.secret（与 user-service 共用同一密钥）
+config/RecallProperties  # 召回策略配置
+cache/VideoCache         # 特征缓存分批 MGET
+recall/                  # RecallStrategy 接口 + PopularRecallStrategy + RecallManager
+controller/RecommendController / service/RecommendServiceImpl
+```
+
+## 环境变量（.env，模板见 .env.example）
+
+| 变量 | 说明 |
+|---|---|
+| `MINI_SPREAD_AUTH_SECRET` | 小程序 JWT 验签密钥，**必须与 user-service 完全一致** |
+| `MINI_SPREAD_CDN_AUTH_KEY` | CDN TypeD 鉴权密钥，**必须与 video-admin-service 一致**，空则启动失败 |
+| `MINI_SPREAD_RECOMMEND_VALID_CATES` | 分类白名单（逗号分隔），空 = 拦截全部返回空列表 |
+| `COS_CDN_DOMAIN` / `MYSQL_*` / `REDIS_*` | CDN 域名 / 共享 MySQL / 共享 Redis |
+
+## 运行
+
+```bash
+SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run   # 本地直跑，端口 8083
+```

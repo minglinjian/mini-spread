@@ -18,7 +18,7 @@ mini-spread：短视频信息流学习项目。C 端为微信小程序（feed �
 | `backend/<service>/docker-compose.yml` + `.env.example` | 各服务独立部署单元（compose 项目名 `mini-spread-<域>`，端口仅绑 127.0.0.1，job-service 不发布） |
 | `backend/minispread-common/` | 公共模块：CdnUrlSigner / RedisConfig / 统一 logback-spring.xml（版本固定 1.0.0） |
 | `scripts/` | sync-common.sh（公共 jar 构建分发）、start-all.sh / stop-all.sh（按序启停 7 单元） |
-| `docs/design.md` | 项目总设计文档（唯一"当前设计态"） |
+| `docs/design.md` | 总体设计（只放整体：服务拆分/服务间协调/部署拓扑）；各项目设计见各项目 README.md |
 | `docs/superpowers/` | 过程性 spec/plan 归档 |
 
 ## 服务地图
@@ -38,7 +38,7 @@ mini-spread：短视频信息流学习项目。C 端为微信小程序（feed �
 
 ### 后端（本地 mvn 直跑，日常开发）
 
-前置：本地 MySQL 8 / Redis 7 + 导入 `backend/data/schema.sql`（命令见 design.md「部署指南」；localhost、root/root、Redis 无密码）；首次或公共模块变更后先 `cd backend/minispread-common && mvn -s settings.xml install`。
+前置：本地 MySQL 8 / Redis 7 + 导入 `backend/data/schema.sql`（命令见 backend/data/README.md；localhost、root/root、Redis 无密码）；首次或公共模块变更后先 `cd backend/minispread-common && mvn -s settings.xml install`。
 
 ```bash
 cd backend/<service>
@@ -120,8 +120,8 @@ Node.js ≥ 20.19（Vite 8 要求）。
 
 ### 文档
 
-- `docs/design.md` 是唯一"当前设计态"的总设计文档，架构变化后更新它；过程性 spec/plan 写入 `docs/superpowers/{specs,plans}/` 按 `YYYY-MM-DD-<topic>.md` 归档，**不要**合并回 design.md。
-- `docs/superpowers/` 为过程性归档（已落地设计的历史记录，状态已标注「已实现」），一律以 design.md 为准；已作废的旧设计归档已删除。
+- 文档分两层：`docs/design.md` 只放**整体设计**（服务拆分、服务间协调、核心数据流、部署拓扑）；**各项目设计放各项目 README.md**（`backend/<service>/`、`backend/minispread-common/`、`backend/data/`、`frontends/*/`、`deploy/nginx/`），设计变更时更新对应文档（design.md 末尾有索引表）。
+- 过程性 spec/plan 写入 `docs/superpowers/{specs,plans}/` 按 `YYYY-MM-DD-<topic>.md` 归档（已落地设计的历史记录，状态已标注「已实现」），**不要**合并回 design.md / README；已作废的旧设计归档已删除。
 - `docs/superpowers/` 是本地开发中间过程，**不提交 git**（已 gitignore，commit 本身即修改记录）。
 
 ### 密钥与环境变量
@@ -143,7 +143,7 @@ Node.js ≥ 20.19（Vite 8 要求）。
 - 推荐接口 `page` 参数**不参与分页切片**（feed 语义靠 exposure/history 去重），仅回显并记录会话请求次数，为后续内容打散/多样性策略预留 —— 不要当"无用参数"清理。
 - `t_video_info.status`：1 已发布 / 0 未上架（上传默认 0，人工审核后手动发布；下架即置 0）；动作枚举 `exposure/play/click`（另有 `login` 用于登录日志表；`share` 已废弃无生产者，枚举保留仅兼容历史数据）。
 - 管理后台：JWT 24h 过期、单管理员账号（来自 `.env`）；批量上传 CSV 为 UTF-8/逗号分隔/无表头/6 列（标题,分类,关键词,标签,封面,视频），COS 上传成功后才写库、失败清理已传对象（防孤儿文件）；cate 为分类 ID（离线映射，后端不做校验）；视频 ≤100MB、封面 ≤5MB（Nginx `client_max_body_size 100m`）。
-- 小程序端：visitorId 为 BASE62 12 位随机串（本地 Storage），userId 优先、visitorId 兜底；请求统一走 `utils/api.js`（自动附带 visitorId）。
+- 小程序端：visitorId 由后端生成（SecureRandom，BASE62 12 位，visitor token 的 sub）；客户端 Storage 只存 token，身份按需从 payload 解码；请求统一走 `utils/api.js`（自动附带 Bearer token，401 静默重登后重试一次）。
 
 ### 现状
 
