@@ -50,7 +50,7 @@ controller/UserController  # 登录决策端点
 |---|---|
 | `WECHAT_APPID` / `WECHAT_SECRET` | 微信小程序凭证（appid 须与小程序 project.config.json 一致） |
 | `WECHAT_CONNECT_TIMEOUT` / `WECHAT_READ_TIMEOUT` | 微信接口超时，默认 3s / 5s |
-| `MINI_SPREAD_AUTH_SECRET` | 小程序 JWT 密钥，**必须与 video-recommend-service（验签）完全一致**，不一致表现为全量 401 |
+| `USER_AUTH_SECRET` | 小程序 JWT 密钥，**必须与 video-recommend-service（验签）完全一致**，不一致表现为全量 401 |
 | `MYSQL_*` | 共享 MySQL 连接（各服务同） |
 
 ## 运行

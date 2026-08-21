@@ -31,10 +31,10 @@ mybatis-plus:
 
 mini-spread:
   auth:
-    secret: ${MINI_SPREAD_AUTH_SECRET:mini-spread-auth-dev-secret-0123456789abcdef}  # 小程序 JWT 验签密钥（与 user-service 一致）
+    secret: ${USER_AUTH_SECRET:mini-spread-auth-dev-secret-0123456789abcdef}  # 小程序 JWT 验签密钥（与 user-service 一致）
   cdn:
     domain: ${COS_CDN_DOMAIN:https://mini-spread-dev-1250000000.cos.ap-guangzhou.myqcloud.com}
-    auth-key: ${MINI_SPREAD_CDN_AUTH_KEY:}  # CDN TypeD 鉴权密钥（与 CDN 控制台一致；空 = 启动失败，fail-fast）
+    auth-key: ${CDN_AUTH_KEY:}  # CDN TypeD 鉴权密钥（与 CDN 控制台一致；空 = 启动失败，fail-fast）
   recommend:
     history-max-size: 200        # 下发记录 ZSet 最大容量
     history-ttl-seconds: 1800    # 下发记录 ZSet TTL（秒，30 分钟）

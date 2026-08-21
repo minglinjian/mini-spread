@@ -83,7 +83,7 @@
 
 - 有 userId 用 `user:` key，否则用 `visitor:` key；同一事件只写一个 key。
 - 共享表归属见上表「拥有数据表」列；DDL 唯一来源为 `backend/data/schema.sql`。
-- 认证链：user-service 签发 JWT（`MINI_SPREAD_AUTH_SECRET`）→ recommend 验签（同密钥）→ log-service 不验签仅解析 payload；管理端另用 `MINI_SPREAD_ADMIN_JWT_SECRET`。
+- 认证链：user-service 签发 JWT（`USER_AUTH_SECRET`）→ recommend 验签（同密钥）→ log-service 不验签仅解析 payload；管理端另用 `ADMIN_AUTH_SECRET`。
 
 ### 两条核心数据流
 
@@ -178,8 +178,8 @@ systemctl enable --now redis-server
 
 每个部署单元目录内 `cp .env.example .env` 并填值。共享密钥必须一致（值取随机）：
 
-- `MINI_SPREAD_AUTH_SECRET` → user-service 与 video-recommend-service 两处
-- `MINI_SPREAD_CDN_AUTH_KEY` → video-admin-service 与 video-recommend-service 两处
+- `USER_AUTH_SECRET` → user-service 与 video-recommend-service 两处
+- `CDN_AUTH_KEY` → video-admin-service 与 video-recommend-service 两处
 
 `MYSQL_HOST` / `REDIS_HOST` 填 CVM 内网 IP（容器经桥接网络访问宿主机，连不到 127.0.0.1）。
 
@@ -213,7 +213,7 @@ curl -H "Authorization: Bearer $TOKEN" 'https://api.example.com/api/video/recomm
 2. 配置 CDN 加速域名，开启**回源鉴权**（CDN 授权访问私有 Bucket）
 3. 获取 SecretId/SecretKey（CAM 访问管理）
 4. 填入 video-admin-service `.env` 的 `COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_CDN_DOMAIN`
-5. CDN 控制台开启 **URL 鉴权（类型D）**：主密钥与 `.env` 的 `MINI_SPREAD_CDN_AUTH_KEY` 一致，时间戳格式选**十进制**，有效时长 ≥ 600 秒
+5. CDN 控制台开启 **URL 鉴权（类型D）**：主密钥与 `.env` 的 `CDN_AUTH_KEY` 一致，时间戳格式选**十进制**，有效时长 ≥ 600 秒
 
 访问链路：上传 = 预签名 PUT URL 前端直传（SecretKey 不出 CVM）；播放 = CDN URL 带 TypeD 签名 → CDN 校验 sign/t → 回源鉴权从 COS 拉取。
 
@@ -227,7 +227,7 @@ curl -H "Authorization: Bearer $TOKEN" 'https://api.example.com/api/video/recomm
 | Redis 降级 | recommend 读取失败降级为空集（不阻塞推荐）；log-service 曝光写入失败仅告警 |
 | 认证范围 | 管理端 `/api/admin/**` 需 JWT（24h，登录失败 HTTP 401）；小程序 `/api/video/**` 需 token（缺/坏/过期 → HTTP 401）；`/api/user/login` 免鉴权；`/api/log/**` 不鉴权仅解析身份 |
 | 上报链路不设防 | `/api/log/**` 不验签不验过期，伪造上报（刷播放数/污染曝光 ZSet）属接受风险；防身份伪造只覆盖读取路径 |
-| COS 安全 | Bucket 私有读写，CDN 回源鉴权，下发 URL TypeD 签名（`MINI_SPREAD_CDN_AUTH_KEY` 空则 admin/recommend 启动失败） |
+| COS 安全 | Bucket 私有读写，CDN 回源鉴权，下发 URL TypeD 签名（`CDN_AUTH_KEY` 空则 admin/recommend 启动失败） |
 | 文件限制 | 视频 ≤ 100MB、封面 ≤ 5MB（Nginx `client_max_body_size 100m`） |
 | 配置管理 | .env → Docker Compose env → Spring `${}`；敏感信息不入 git |
 | 统一响应 | `{code, data}` envelope，业务错误 HTTP 200 + 非 200 code；唯一例外：管理端登录失败 HTTP 401 |

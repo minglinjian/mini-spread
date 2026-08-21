@@ -6,7 +6,7 @@
 
 | 类/文件 | 说明 |
 |---|---|
-| `cdn/CdnUrlSigner` | CDN 下发 URL TypeD 鉴权签名：`?sign=<md5>&t=<Unix秒>`，`md5 = MD5(密钥 + 文件路径 + 时间戳)`。密钥来自 `mini-spread.cdn.auth-key`（环境变量 `MINI_SPREAD_CDN_AUTH_KEY`），为空则消费方（admin/recommend）启动失败。唯一有 JUnit 5 单元测试的类 |
+| `cdn/CdnUrlSigner` | CDN 下发 URL TypeD 鉴权签名：`?sign=<md5>&t=<Unix秒>`，`md5 = MD5(密钥 + 文件路径 + 时间戳)`。密钥来自 `mini-spread.cdn.auth-key`（环境变量 `CDN_AUTH_KEY`），为空则消费方（admin/recommend）启动失败。唯一有 JUnit 5 单元测试的类 |
 | `config/RedisConfig` | 统一 `StringRedisTemplate` Bean（`spring.redis.*` 前缀，Boot 2.7 语法） |
 | `resources/logback-spring.xml` | 统一日志配置（各服务不再自带 logback） |
 

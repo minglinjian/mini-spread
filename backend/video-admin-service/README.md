@@ -21,7 +21,7 @@
 
 - **上传**：`prepare-upload` 生成预签名 PUT URL → 浏览器直传 COS → `save` 写库。视频数据不经过 CVM。
 - **下发**：`CdnUrlSigner`（minispread-common）给 CDN URL 附加 TypeD 鉴权参数：`?sign=<md5>&t=<Unix秒>`，`md5 = MD5(鉴权密钥 + 文件路径 + 时间戳)`（参数间无分隔符，文件路径以 `/` 开头）。
-- 鉴权密钥 = `MINI_SPREAD_CDN_AUTH_KEY`（与 CDN 控制台主密钥一致），**为空则启动失败**（fail-fast）。有效时长在 CDN 控制台配置（建议 ≥600s），时间戳格式选**十进制**；开启 TypeD 后 CDN 缓存自动忽略 sign/t 参数。
+- 鉴权密钥 = `CDN_AUTH_KEY`（与 CDN 控制台主密钥一致），**为空则启动失败**（fail-fast）。有效时长在 CDN 控制台配置（建议 ≥600s），时间戳格式选**十进制**；开启 TypeD 后 CDN 缓存自动忽略 sign/t 参数。
 
 ## 批量上传（CSV 网络地址模式）
 
@@ -60,8 +60,8 @@ controller/AuthController / VideoAdminController
 | 变量 | 说明 |
 |---|---|
 | `COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_REGION` / `COS_BUCKET` / `COS_CDN_DOMAIN` | 腾讯云 COS + CDN 配置 |
-| `MINI_SPREAD_CDN_AUTH_KEY` | CDN TypeD 鉴权密钥，**必须与 video-recommend-service 一致**，空则启动失败 |
-| `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `MINI_SPREAD_ADMIN_JWT_SECRET` | 管理端账号与 JWT 密钥（与小程序端 `MINI_SPREAD_AUTH_SECRET` 用不同随机值） |
+| `CDN_AUTH_KEY` | CDN TypeD 鉴权密钥，**必须与 video-recommend-service 一致**，空则启动失败 |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `ADMIN_AUTH_SECRET` | 管理端账号与 JWT 密钥（与小程序端 `USER_AUTH_SECRET` 用不同随机值） |
 | `MYSQL_*` | 共享 MySQL 连接 |
 
 ## 运行

@@ -12,7 +12,7 @@
 - `size` — 每次下发条数（feed 语义）
 - `shareId` — 分享ID（可选）：仅记录与回显，不参与召回/过滤，为后续策略预留
 
-**鉴权**：`/api/video/**` 全部由 `AuthInterceptor` 校验 token（缺/非 Bearer/验签失败/过期/type 非法 → HTTP 401）。身份（`authUserId`/`authVisitorId`/`authType`）由拦截器从 token 解析注入 request attribute，**Controller 不接收明文身份参数**。`MINI_SPREAD_AUTH_SECRET` 与 user-service 共用（与管理端密钥相互独立）。
+**鉴权**：`/api/video/**` 全部由 `AuthInterceptor` 校验 token（缺/非 Bearer/验签失败/过期/type 非法 → HTTP 401）。身份（`authUserId`/`authVisitorId`/`authType`）由拦截器从 token 解析注入 request attribute，**Controller 不接收明文身份参数**。`USER_AUTH_SECRET` 与 user-service 共用（与管理端密钥相互独立）。
 
 响应：
 
@@ -98,8 +98,8 @@ controller/RecommendController / service/RecommendServiceImpl
 
 | 变量 | 说明 |
 |---|---|
-| `MINI_SPREAD_AUTH_SECRET` | 小程序 JWT 验签密钥，**必须与 user-service 完全一致** |
-| `MINI_SPREAD_CDN_AUTH_KEY` | CDN TypeD 鉴权密钥，**必须与 video-admin-service 一致**，空则启动失败 |
+| `USER_AUTH_SECRET` | 小程序 JWT 验签密钥，**必须与 user-service 完全一致** |
+| `CDN_AUTH_KEY` | CDN TypeD 鉴权密钥，**必须与 video-admin-service 一致**，空则启动失败 |
 | `MINI_SPREAD_RECOMMEND_VALID_CATES` | 分类白名单（逗号分隔），空 = 拦截全部返回空列表 |
 | `COS_CDN_DOMAIN` / `MYSQL_*` / `REDIS_*` | CDN 域名 / 共享 MySQL / 共享 Redis |
 

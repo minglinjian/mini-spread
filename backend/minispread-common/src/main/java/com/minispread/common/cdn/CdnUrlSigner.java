@@ -30,7 +30,7 @@ public class CdnUrlSigner {
         // 宁可启动失败也不下发无鉴权的裸 URL
         if (authKey == null || authKey.trim().isEmpty()) {
             throw new IllegalStateException(
-                    "mini-spread.cdn.auth-key 未配置（环境变量 MINI_SPREAD_CDN_AUTH_KEY）: "
+                    "mini-spread.cdn.auth-key 未配置（环境变量 CDN_AUTH_KEY）: "
                             + "CDN 已开启 TypeD 鉴权，密钥为空将导致所有下发 URL 403");
         }
         this.authKey = authKey.trim();

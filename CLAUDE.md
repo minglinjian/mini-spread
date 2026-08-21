@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-mini-spread：短视频信息流学习项目。C 端为微信小程序（feed 流），B 端为 PC Web 视频管理后台。后端为 5 个独立 Spring Boot 微服务，**服务间没有任何 HTTP 调用**，全部通过共享 MySQL（各服务各管各表）+ 共享 Redis（约定 key）协调。视频/封面文件存腾讯云 COS（私有桶 + CDN 回源鉴权），客户端经预签名 URL 直传，文件永不经过 CVM；后端下发 CDN URL 带腾讯云 TypeD 鉴权签名（`CdnUrlSigner`，密钥 `MINI_SPREAD_CDN_AUTH_KEY`，空则 admin/recommend 启动失败）。生产部署为腾讯云 CVM 上 7 个独立 Docker Compose 部署单元（5 服务 + admin-web + Nginx），MySQL/Redis 裸装于 CVM。
+mini-spread：短视频信息流学习项目。C 端为微信小程序（feed 流），B 端为 PC Web 视频管理后台。后端为 5 个独立 Spring Boot 微服务，**服务间没有任何 HTTP 调用**，全部通过共享 MySQL（各服务各管各表）+ 共享 Redis（约定 key）协调。视频/封面文件存腾讯云 COS（私有桶 + CDN 回源鉴权），客户端经预签名 URL 直传，文件永不经过 CVM；后端下发 CDN URL 带腾讯云 TypeD 鉴权签名（`CdnUrlSigner`，密钥 `CDN_AUTH_KEY`，空则 admin/recommend 启动失败）。生产部署为腾讯云 CVM 上 7 个独立 Docker Compose 部署单元（5 服务 + admin-web + Nginx），MySQL/Redis 裸装于 CVM。
 
 ## 目录结构
 
@@ -47,7 +47,7 @@ SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run
 
 - 无 mvnw wrapper，用系统 Maven；`-s settings.xml` 指向各服务目录下的阿里云镜像配置（Docker 构建阶段自动复制，直跑需手动指定）。
 - dev profile（`application-dev.yml`）自带默认值：MySQL `localhost:3306/mini_spread`（root/root）、Redis `localhost:6379`、端口 8081~8085 固定、SQL 日志输出。
-- dev profile 下仍无默认值的配置（默认空串），需在 shell 中先导出：`WECHAT_SECRET`（user-service 登录必需）、`COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_BUCKET` / `COS_CDN_DOMAIN`（video-admin-service 上传必需）、`MINI_SPREAD_CDN_AUTH_KEY`（admin/recommend 两服务启动必需，CDN TypeD 鉴权密钥，空 = 启动失败）、`MINI_SPREAD_RECOMMEND_VALID_CATES`（video-recommend-service 推荐必需，空 = 拦截全部返回空列表）。
+- dev profile 下仍无默认值的配置（默认空串），需在 shell 中先导出：`WECHAT_SECRET`（user-service 登录必需）、`COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_BUCKET` / `COS_CDN_DOMAIN`（video-admin-service 上传必需）、`CDN_AUTH_KEY`（admin/recommend 两服务启动必需，CDN TypeD 鉴权密钥，空 = 启动失败）、`MINI_SPREAD_RECOMMEND_VALID_CATES`（video-recommend-service 推荐必需，空 = 拦截全部返回空列表）。
 - 直跑时管理后台 `npm run dev` 的代理（→localhost:8082）正对应此模式。
 
 ### 后端（Docker Compose，完整联调 / 与 CVM 同构）
@@ -126,7 +126,7 @@ Node.js ≥ 20.19（Vite 8 要求）。
 
 ### 密钥与环境变量
 
-- **禁止读取/修改 `.env`**；只允许读写 `.env.example`。修改 `.env.example` 后提示用户自行同步 `.env`。各部署单元各自持有一份 `.env`（`cp .env.example .env`），**只含本单元消费的变量**；跨服务共享密钥各 .env 值必须一致：`MINI_SPREAD_AUTH_SECRET`（user + recommend 两处）、`MINI_SPREAD_CDN_AUTH_KEY`（admin + recommend 两处）。
+- **禁止读取/修改 `.env`**；只允许读写 `.env.example`。修改 `.env.example` 后提示用户自行同步 `.env`。各部署单元各自持有一份 `.env`（`cp .env.example .env`），**只含本单元消费的变量**；跨服务共享密钥各 .env 值必须一致：`USER_AUTH_SECRET`（user + recommend 两处）、`CDN_AUTH_KEY`（admin + recommend 两处）。
 - 各单元 `.env`、`deploy/nginx/ssl/`、`backend/*/lib/` 已 gitignore，永不提交；`WECHAT_SECRET` / session_key 严禁落日志。
 
 ### 技术栈约束
