@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties(prefix = "mini-spread.auth")
 public class AuthProperties {
 
-    /** 签发/校验共享密钥（user-service 签发、recommend-service 校验；与 admin 的 JWT_SECRET 相互独立） */
+    /** 签发/校验共享密钥（user-service 签发、recommend-service 校验；与 admin 的 MINI_SPREAD_ADMIN_JWT_SECRET 相互独立） */
     private String secret;
 
     /** user token 有效期（秒，默认 7 天） */

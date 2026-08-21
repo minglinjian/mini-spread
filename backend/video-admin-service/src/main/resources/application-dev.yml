@@ -20,7 +20,6 @@ spring:
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
   global-config:
     db-config:
       id-type: auto
@@ -31,17 +30,13 @@ mini-spread:
     secret-key: ${COS_SECRET_KEY:}
     region: ${COS_REGION:ap-guangzhou}
     bucket: ${COS_BUCKET:}
-    cdn-domain: ${COS_CDN_DOMAIN:}
   cdn:
+    domain: ${COS_CDN_DOMAIN:}            # CDN 域名（公共 CdnUrlSigner 读取）
     auth-key: ${MINI_SPREAD_CDN_AUTH_KEY:}  # CDN TypeD 鉴权密钥（与 CDN 控制台一致；空 = 启动失败，fail-fast）
 
 admin:
   username: ${ADMIN_USERNAME:admin}
   password: ${ADMIN_PASSWORD:admin123}
   jwt:
-    secret: ${JWT_SECRET:mini-spread-admin-secret-key-2026}
+    secret: ${MINI_SPREAD_ADMIN_JWT_SECRET:mini-spread-admin-secret-key-2026}
     expiration: 86400000
-
-logging:
-  level:
-    com.minispread: debug

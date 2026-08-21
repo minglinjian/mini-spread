@@ -1,0 +1,31 @@
+# ============================================================
+# 视频管理服务 — 独立部署单元
+# 启动: docker compose -p mini-spread-admin up -d --build
+# 前置: 仓库根目录执行 bash scripts/sync-common.sh（生成 lib/minispread-common-1.0.0.jar）
+# ============================================================
+services:
+  video-admin-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mini-spread-admin
+    ports:
+      - "127.0.0.1:8082:8082"   # 仅本机回环，对外唯一入口是 nginx（80/443）
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      MYSQL_HOST: ${MYSQL_HOST}
+      MYSQL_PORT: ${MYSQL_PORT}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USERNAME: ${MYSQL_USERNAME}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      COS_SECRET_ID: ${COS_SECRET_ID}
+      COS_SECRET_KEY: ${COS_SECRET_KEY}
+      COS_REGION: ${COS_REGION}
+      COS_BUCKET: ${COS_BUCKET}
+      COS_CDN_DOMAIN: ${COS_CDN_DOMAIN}
+      MINI_SPREAD_CDN_AUTH_KEY: ${MINI_SPREAD_CDN_AUTH_KEY}
+      ADMIN_USERNAME: ${ADMIN_USERNAME}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      MINI_SPREAD_ADMIN_JWT_SECRET: ${MINI_SPREAD_ADMIN_JWT_SECRET}
+    restart: unless-stopped

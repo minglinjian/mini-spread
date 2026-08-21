@@ -13,7 +13,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  *   2. 重建 Redis video:popular ZSet
  *   3. 重写视频特征缓存 video:feature:{id}（每 10 分钟，只写 status=1）
  */
-@SpringBootApplication
+@SpringBootApplication(scanBasePackages = "com.minispread")
 @EnableScheduling
 public class JobServiceApplication {
 

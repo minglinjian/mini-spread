@@ -31,7 +31,7 @@
 | 认证（小程序端）| JWT (jjwt 0.12) | user-service 签发（user/visitor 双 token）/ recommend-service 校验，上报（`/api/log/**`）不鉴权仅解析身份 |
 | HTTP 客户端（管理端）| Axios | 拦截器统一注入 JWT |
 | 构建 | Maven / Vite | 后端 Maven（阿里云镜像加速），前端 Vite |
-| 容器化 | Docker Compose | 5 服务 + Nginx 统一编排 |
+| 容器化 | Docker Compose | 7 个部署单元独立编排（5 服务 + admin-web + Nginx） |
 
 ---
 
@@ -84,7 +84,7 @@ job-service 内部:
                        ──► 写入 Redis video:feature:{id}（每 10 分钟，只写 status=1）
 ```
 
-> **部署方式**：5 个服务 + Nginx 通过 Docker Compose 运行在腾讯云 CVM，MySQL/Redis 裸装在 CVM（后续可平滑迁移 TencentDB）。COS Bucket 私有读写，上传通过预签名 URL 前端直传，下载/播放通过 CDN 回源鉴权访问。视频数据不经过 CVM，零带宽消耗。批量上传与 CVM 文件系统解耦：本地文件模式前端直传 COS，网络地址模式后端从 HTTP(S) URL 下载。job-service 纯后台运行，无 HTTP 端点。
+> **部署方式**：7 个部署单元（5 服务 + admin-web + Nginx）以**独立 compose 项目**运行在腾讯云 CVM（同机多 compose 项目，各单元独立 .env、独立启停/更新），单元目录拷走即可任意机器部署。Nginx 容器为 host 网络唯一对外入口（80/443），反代各服务 127.0.0.1 端口（8081~8084）与 admin-web（8086），服务端口不对外。MySQL/Redis 裸装在 CVM（后续可平滑迁移 TencentDB）。COS Bucket 私有读写，上传通过预签名 URL 前端直传，下载/播放通过 CDN 回源鉴权访问。视频数据不经过 CVM，零带宽消耗。批量上传与 CVM 文件系统解耦：本地文件模式前端直传 COS，网络地址模式后端从 HTTP(S) URL 下载。job-service 纯后台运行，无 HTTP 端点、不发布端口。
 
 ### 各服务职责
 
@@ -102,9 +102,11 @@ job-service 内部:
 
 ```
 mini-spread/
-├── config/
-│   ├── nginx.conf                   # Nginx 配置（envsubst 变量替换，Compose 挂载为模板）
-│   └── ssl/                         # SSL 证书（gitignore，不入库）
+├── deploy/
+│   └── nginx/                       # Nginx 部署单元（host 网络，唯一对外入口）
+│       ├── docker-compose.yml       # 独立 compose 项目 mini-spread-nginx
+│       ├── nginx.conf               # 反代配置（envsubst 模板，127.0.0.1:808X）
+│       └── ssl/                     # SSL 证书（gitignore，不入库）
 │
 ├── backend/
 │   ├── user-service/                # 用户服务 (8081)
@@ -204,8 +206,9 @@ mini-spread/
 │   │           ├── application-dev.yml  # 本地开发（含默认值）
 │   │           └── application-prod.yml  # 生产环境（强制 env var）
 │   │
-│   └── data/
-│       └── schema.sql               # 共享建表 SQL
+│   ├── data/
+│   │   └── schema.sql               # 共享建表 SQL
+│   └── minispread-common/           # 公共模块（CdnUrlSigner/RedisConfig/统一 logback）
 │
 ├── frontends/
 │   ├── wechat-app/                  # 微信小程序
@@ -251,10 +254,9 @@ mini-spread/
 │   ├── design.md                    # 本文档（项目总设计）
 │   └── superpowers/specs/           # 需求规格（开发过程记录）
 │
-├── .env                             # 环境变量（gitignore，不入库）
-├── .env.example                     # 环境变量模板（入库）
+├── .env                             # 用户私有环境变量（gitignore，不入库）
 ├── .gitignore
-└── docker-compose.yml               # 生产编排（Nginx + 5 服务）
+└── scripts/                         # sync-common.sh / start-all.sh / stop-all.sh
 ```
 
 ---
@@ -265,7 +267,7 @@ mini-spread/
 
 Nginx 配置使用 `nginx.conf` + nginx:alpine 内置的 `envsubst`，域名和 SSL 证书路径通过 `.env` → Docker Compose → 容器环境变量注入。
 
-**`config/nginx.conf` 中的变量占位符：**
+**`deploy/nginx/nginx.conf` 中的变量占位符：**
 
 ```nginx
 server_name ${NGINX_SERVER_NAME};
@@ -274,12 +276,12 @@ ssl_certificate_key ${NGINX_SSL_CERT_KEY};
 ```
 
 **启动时自动替换流程：**
-1. `docker-compose.yml` 将 `config/nginx.conf` 挂载到 `/etc/nginx/templates/default.conf.template`
+1. `deploy/nginx/docker-compose.yml` 将 `nginx.conf` 挂载到 `/etc/nginx/templates/default.conf.template`
 2. nginx:alpine 入口脚本的 `20-envsubst-on-templates.sh` 自动扫描 `*.template` 文件
 3. 执行 `envsubst` 将 `${VAR}` 替换为容器环境变量的实际值
 4. 输出到 `/etc/nginx/conf.d/default.conf`，nginx 据此启动
 
-### .env 中的 Nginx 配置
+### deploy/nginx/.env 中的 Nginx 配置
 
 ```bash
 NGINX_SERVER_NAME=api.example.com
@@ -289,22 +291,20 @@ NGINX_SSL_CERT_KEY=/etc/nginx/ssl/api.example.com.key
 
 ### SSL 证书管理
 
-**本地开发：** 生成自签名证书（切勿入库，`config/ssl/` 已加入 `.gitignore`）：
+**本地开发：** 生成自签名证书（切勿入库，`deploy/nginx/ssl/` 已加入 `.gitignore`）：
 ```bash
-mkdir -p config/ssl
+mkdir -p deploy/nginx/ssl
 openssl req -x509 -newkey rsa:2048 \
-  -keyout config/ssl/api.example.com.key \
-  -out config/ssl/api.example.com.pem \
+  -keyout deploy/nginx/ssl/api.example.com.key \
+  -out deploy/nginx/ssl/api.example.com.pem \
   -days 3650 -nodes -subj "/CN=api.example.com"
 ```
 
-**生产部署：** 推荐在 CDN 层面做 HTTPS 终止（腾讯云 CDN 免费证书），源站 Nginx 仅监听 80 端口。如仍需 Nginx 直接处理 HTTPS，替换真实证书到 `config/ssl/` 目录。
+**生产部署：** 推荐在 CDN 层面做 HTTPS 终止（腾讯云 CDN 免费证书），源站 Nginx 仅监听 80 端口。如仍需 Nginx 直接处理 HTTPS，替换真实证书到 `deploy/nginx/ssl/` 目录。
 
-### 上游动态解析（防容器重建 502）
+### 反代目标（127.0.0.1 固定端口，无需动态解析）
 
-后端容器名经 Docker 内置 DNS 动态解析（`resolver 127.0.0.11 valid=30s ipv6=off` + 变量式 `proxy_pass`），而非 `upstream` 块（该写法在 nginx 启动时缓存容器 IP，后端容器重建换 IP 后旧 IP 失效 → 502）。变量式解析按 30 秒 TTL 重新查询，`docker compose up -d --build` 重建后端容器后**无需重启 nginx**。
-
-> 代价：变量式 proxy_pass 不支持 upstream keepalive 长连接（本项目未启用 keepalive，无影响）；DNS 查询为 Docker 守护进程内置（127.0.0.11）本机回环，每容器名每 30 秒至多一次，开销可忽略。
+Nginx 为 host 网络直连宿主机，反代各服务在 127.0.0.1 上发布的内网端口（8081~8084、8086），IP 恒定，无需 resolver / 变量式 `proxy_pass`——重建任一服务单元后**无需重启 nginx**。分机部署时改 `deploy/nginx/nginx.conf` 中的 127.0.0.1 为目标机内网 IP 即可。
 
 ### 批量上传（双模式，与 CVM 解耦）
 
@@ -649,7 +649,7 @@ POST /api/admin/video/{id}/offline
 GET /api/video/recommend?page=1&size=4
 Authorization: Bearer <token>
 ```
-**鉴权**：`/api/video/**` 全部由 `AuthInterceptor` 校验 token（缺/非 Bearer 格式/验签失败/过期/type 非法 → HTTP 401 `{code:401, message}`；`MINI_SPREAD_AUTH_SECRET` 与 admin 端 `JWT_SECRET` 相互独立）。身份（authUserId / authVisitorId / authType）由拦截器从 token 解析注入 request attribute，**Controller 不再接收 `userId`/`visitorId` 参数**——请求中的明文身份一律不被信任。
+**鉴权**：`/api/video/**` 全部由 `AuthInterceptor` 校验 token（缺/非 Bearer 格式/验签失败/过期/type 非法 → HTTP 401 `{code:401, message}`；`MINI_SPREAD_AUTH_SECRET` 与 admin 端 `MINI_SPREAD_ADMIN_JWT_SECRET` 相互独立）。身份（authUserId / authVisitorId / authType）由拦截器从 token 解析注入 request attribute，**Controller 不再接收 `userId`/`visitorId` 参数**——请求中的明文身份一律不被信任。
 
 参数：
 - `page` — 本次会话第几次请求（小程序端每次加载 +1）；当前不参与切片，预留用于后续内容打散/多样性策略
@@ -1108,9 +1108,9 @@ NGINX_SSL_CERT_KEY=/etc/nginx/ssl/api.example.com.key
 # 管理后台认证
 ADMIN_USERNAME=admin
 ADMIN_PASSWORD=<密码>
-JWT_SECRET=<JWT密钥>
+MINI_SPREAD_ADMIN_JWT_SECRET=<JWT密钥>
 
-# 小程序端 JWT 鉴权（与上面的 JWT_SECRET 管理端使用不同的随机值）
+# 小程序端 JWT 鉴权（与上面的 MINI_SPREAD_ADMIN_JWT_SECRET 管理端使用不同的随机值）
 MINI_SPREAD_AUTH_SECRET=<随机密钥>
 ```
 
@@ -1524,91 +1524,55 @@ function report(videoId, action) {
 | 组件 | 本地开发 | 腾讯云 CVM 生产 |
 |------|----------|-----------------|
 | 操作系统 | macOS（Docker Desktop） | Ubuntu 22.04 |
-| Docker | 20+ | 20+（`apt install docker.io`） |
-| Docker Compose | v2 | v2 |
-| Node.js | 20+ | 20+（管理后台 `npm run build` 用，Vite 8 要求 ≥20.19） |
-| MySQL | 8.x（Docker 或裸装） | 8.x（CVM 裸装 / TencentDB） |
-| Redis | 7.x（Docker 或裸装） | 7.x（CVM 裸装 / TencentDB Redis） |
+| Docker | 20+ | 20+（`apt install docker.io docker-compose-v2`） |
+| Node.js | 20+（admin-web 本地 `npm run dev` 用） | **不需要**（admin-web 在容器内构建） |
+| MySQL | 8.x | 8.x（CVM 裸装 / TencentDB） |
+| Redis | 7.x | 7.x（CVM 裸装 / TencentDB Redis） |
 | 域名 | — | 已备案域名，DNS 指向 CVM 公网 IP |
 | SSL 证书 | 自签名（本地） | 腾讯云 CDN 免费证书 或 Let's Encrypt |
 
-### 本地开发部署
+### 部署单元清单
+
+| 单元 | 位置 | compose 项目名 | 端口 | 对外 |
+|---|---|---|---|---|
+| user-service | `backend/user-service/` | `mini-spread-user` | 127.0.0.1:8081 | 否 |
+| video-admin-service | `backend/video-admin-service/` | `mini-spread-admin` | 127.0.0.1:8082 | 否 |
+| video-recommend-service | `backend/video-recommend-service/` | `mini-spread-recommend` | 127.0.0.1:8083 | 否 |
+| log-service | `backend/log-service/` | `mini-spread-log` | 127.0.0.1:8084 | 否 |
+| job-service | `backend/job-service/` | `mini-spread-job` | 不发布 | 否 |
+| video-admin-web | `frontends/video-admin-web/` | `mini-spread-admin-web` | 127.0.0.1:8086 | 否 |
+| nginx | `deploy/nginx/` | `mini-spread-nginx` | 80/443（host 网络） | **是（唯一入口）** |
+
+### 本地开发部署（mvn 直跑，日常开发）
+
+#### 0. 构建公共模块（首次 / 每次公共模块变更后）
+
+```bash
+cd backend/minispread-common && mvn -s settings.xml install
+```
 
 #### 1. 准备 MySQL 和 Redis
 
 ```bash
-# 使用 Docker（推荐）
-docker run -d --name mysql-dev -p 3306:3306 \
-  -e MYSQL_ROOT_PASSWORD=root \
-  -e MYSQL_DATABASE=mini_spread \
-  mysql:8.0
-
-docker run -d --name redis-dev -p 6379:6379 redis:7-alpine
+# Homebrew（本机）或 Docker 容器均可
+mysql -h127.0.0.1 -uroot -proot < backend/data/schema.sql
 ```
 
-#### 2. 初始化数据库
+#### 2. 各服务直跑
 
 ```bash
-mysql -h127.0.0.1 -uroot -proot mini_spread < backend/data/schema.sql
+cd backend/<service>
+SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run
 ```
 
-#### 3. 配置 .env
+### 本地容器联调（可选，与 CVM 同构）
 
 ```bash
-cp .env.example .env
-# 编辑 .env，填入腾讯云 COS 密钥（本地也用 COS）
-# SPRING_PROFILES_ACTIVE=dev 使用开发 Bucket
+bash scripts/sync-common.sh
+# 各单元目录 cp .env.example .env；容器访问宿主机 MySQL/Redis:
+#   MYSQL_HOST=host.docker.internal  REDIS_HOST=host.docker.internal  SPRING_PROFILES_ACTIVE=dev
+bash scripts/start-all.sh
 ```
-
-#### 4. 生成 SSL 证书（本地开发）
-
-```bash
-mkdir -p config/ssl
-openssl req -x509 -newkey rsa:2048 \
-  -keyout config/ssl/api.example.com.key \
-  -out config/ssl/api.example.com.pem \
-  -days 3650 -nodes -subj "/CN=api.example.com"
-```
-
-#### 5. 构建并启动后端
-
-```bash
-# Docker Compose 一键构建并启动所有服务
-docker compose up -d --build
-```
-
-> 首次构建较慢（~10-30 分钟），因为 Maven 需下载 Spring Boot 全部依赖。
-> 每个服务的 `settings.xml` 配置了阿里云 Maven 镜像加速下载。
-
-#### 6. 启动前端
-
-```bash
-# 管理后台
-cd frontends/video-admin-web && npm install && npm run dev
-# → http://localhost:5173
-
-# 微信小程序
-# 用微信开发者工具打开 frontends/wechat-app 目录
-```
-
-#### 7. 验证
-
-```bash
-# 检查 5 个服务健康状态
-# 先拿 token（code 为空/无效回落 visitor token，返回 {code:200, data:{token}} 即说明用户服务已起）
-TOKEN=$(curl -s -X POST http://localhost:8081/api/user/login -H 'Content-Type: application/json' -d '{}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
-curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8083/api/video/recommend?page=1&size=4'  # 推荐服务（需 token，缺/坏/过期 → HTTP 401）
-curl http://localhost:8082/api/admin/video/list?page=1  # 管理服务
-curl -X POST http://localhost:8084/api/log/action \
-  -H 'Content-Type: application/json' \
-  -H "Authorization: Bearer $TOKEN" \
-  -d '{"videoId":1,"action":"play"}'  # 日志服务（不鉴权仅解析；无 token 解析失败不入库 + warn，HTTP 仍 200）
-
-# Nginx 验证（需先配置 hosts: 127.0.0.1 api.example.com）
-curl -k -H "Authorization: Bearer $TOKEN" https://api.example.com/api/video/recommend?page=1
-```
-
----
 
 ### 腾讯云 CVM 部署（生产）
 
@@ -1618,20 +1582,15 @@ curl -k -H "Authorization: Bearer $TOKEN" https://api.example.com/api/video/reco
 # 系统：Ubuntu 22.04
 # 安全组入站规则（腾讯云控制台，默认拒绝，仅放行以下）：
 #   22   TCP   <本地公网IP>/32   允许   # 仅自己出口 IP 可 SSH；家宽 IP 会变，被锁时用 VNC 控制台改规则
-#   80   TCP   0.0.0.0/0        允许   # Nginx 容器
+#   80   TCP   0.0.0.0/0        允许   # Nginx 容器（host 网络，直接监听宿主机）
 #   443  TCP   0.0.0.0/0        允许   # Nginx 容器
-#   3306、6379 不放行：同机容器经 CVM 内网 IP 访问宿主机不经过安全组，无需放行（公网管理数据库请走 SSH 隧道）
+#   3306、6379 不放行：容器经 CVM 内网 IP 访问宿主机不经过安全组，无需放行（公网管理数据库请走 SSH 隧道）
 
-# 仅需安装 Docker 和 Node.js 20+（JDK/Maven 在构建镜像内，无需装）
+# 仅需安装 Docker（JDK/Maven/Node 都不需要：公共模块用一次性 maven 容器构建，
+# admin-web 在容器内构建，服务在容器内构建）
 apt install -y docker.io docker-compose-v2
-
-# 安装 Node.js 20（Vite 8 要求 ≥20.19）
-curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
-apt install -y nodejs
 systemctl enable --now docker
 ```
-
-> JDK 和 Maven 在 Docker 构建阶段由 `maven:3.9-eclipse-temurin-8` 镜像提供，Nginx 由 `nginx:alpine` 容器运行，**均不依赖宿主机**。只有 Node.js 需要装在宿主机（管理后台构建产物 `dist/` 不在容器内）。
 
 #### 2. 安装和配置 MySQL
 
@@ -1670,60 +1629,37 @@ sed -i 's/^bind 127.0.0.1.*/bind 0.0.0.0/' /etc/redis/redis.conf
 systemctl enable --now redis-server
 ```
 
-#### 4. 配置 .env（生产）
+#### 4. 各单元 .env
 
 ```bash
-cp .env.example .env
-# 编辑 .env:
-#   SPRING_PROFILES_ACTIVE=prod
-#   MYSQL_HOST=10.0.0.4            # CVM 内网 IP（容器在桥接网络，连不到宿主机 127.0.0.1，必须用内网 IP）
-#   MYSQL_PASSWORD=<密码>
-#   REDIS_HOST=10.0.0.4            # CVM 内网 IP（原因同 MySQL: 容器在桥接网络，连不到宿主机 127.0.0.1）
-#   REDIS_PASSWORD=<密码>
-#   COS_SECRET_ID/KEY=实际密钥
-#   COS_CDN_DOMAIN=https://cdn.example.com
-#   NGINX_SERVER_NAME=api.example.com     # 修改为实际域名
-#   NGINX_SSL_CERT=/etc/nginx/ssl/api.example.com.pem
-#   NGINX_SSL_CERT_KEY=/etc/nginx/ssl/api.example.com.key
-#   ADMIN_USERNAME/PASSWORD=管理账号
-#   JWT_SECRET=随机生成
+# 每个部署单元目录内 cp .env.example .env 并填值
+# 共享密钥必须一致（值取随机）：
+#   MINI_SPREAD_AUTH_SECRET  → user-service 与 video-recommend-service 两处
+#   MINI_SPREAD_CDN_AUTH_KEY → video-admin-service 与 video-recommend-service 两处
+# MYSQL_HOST / REDIS_HOST 填 CVM 内网 IP（容器经桥接网络访问宿主机，连不到 127.0.0.1）
 ```
 
-> 域名和 SSL 证书路径直接改 `.env` 即可，无需再修改 Nginx 配置文件。
-
-#### 5. 部署 SSL 证书（如需 Nginx 直接处理 HTTPS）
+#### 5. 部署 SSL 证书
 
 ```bash
-mkdir -p config/ssl
-# 将真实证书文件放入 config/ssl/ 目录
-#   证书文件  → config/ssl/你的域名.pem
-#   私钥文件  → config/ssl/你的域名.key
-# 确保 .env 中的 NGINX_SSL_CERT / NGINX_SSL_CERT_KEY 路径匹配
+mkdir -p deploy/nginx/ssl
+# 将真实证书文件放入 deploy/nginx/ssl/ 目录
+#   证书文件  → deploy/nginx/ssl/你的域名.pem
+#   私钥文件  → deploy/nginx/ssl/你的域名.key
+# 确保 deploy/nginx/.env 中的 NGINX_SSL_CERT / NGINX_SSL_CERT_KEY 路径匹配
 ```
 
-> **推荐方案**：在腾讯云 CDN 控制台申请免费 SSL 证书，CDN 节点做 HTTPS 终止，源站 Nginx 只监听 80 端口。此时可修改 `config/nginx.conf` 去除 HTTPS server block。
+> **推荐方案**：在腾讯云 CDN 控制台申请免费 SSL 证书，CDN 节点做 HTTPS 终止，源站 Nginx 只监听 80 端口。此时可修改 `deploy/nginx/nginx.conf` 去除 HTTPS server block。
 
-#### 6. 构建管理后台
+#### 6. 启动服务
 
 ```bash
-cd frontends/video-admin-web && npm install && npm run build && cd ../..
+bash scripts/start-all.sh   # 先构建分发公共 jar，再按序启动 7 个单元（nginx 最后）
+docker ps                   # 检查 7 个 mini-spread-* 容器
+docker compose -p mini-spread-user -f backend/user-service/docker-compose.yml logs -f   # 看日志
 ```
 
-#### 7. 启动服务
-
-```bash
-# 构建并启动所有容器
-docker compose build
-docker compose up -d
-
-# 查看日志
-docker compose logs -f
-
-# 检查状态
-docker compose ps
-```
-
-#### 8. 验证生产部署
+#### 7. 验证生产部署
 
 ```bash
 # 健康检查（先拿 token: code 为空回落 visitor token）
@@ -1735,29 +1671,17 @@ curl https://api.example.com/api/admin/video/list?page=1
 # https://api.example.com/admin/
 ```
 
-#### 9. （可选加固）启用 ufw 系统防火墙
-
-安全组之外的第二道防线（系统层）。当前生产仅靠安全组防护，可后续再启用。
+#### 8. 单单元更新
 
 ```bash
-# 顺序很重要：先放行所有必要规则，最后才 enable，否则 SSH/业务会断
-# 1) SSH：仅放行自己的出口 IP（被锁时用腾讯云 VNC 控制台改安全组）
-ufw allow from <本地公网IP> to any port 22 proto tcp
-
-# 2) 容器访问宿主机 MySQL/Redis：Docker 桥接网段，漏掉这步业务会断
-ufw allow from 172.16.0.0/12 to any port 3306 proto tcp
-ufw allow from 172.16.0.0/12 to any port 6379 proto tcp
-
-# 3) Docker 桥接转发依赖 FORWARD 放行
-sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="ACCEPT"/' /etc/default/ufw
-
-# 4) 默认拒绝所有入站，然后启用
-ufw default deny incoming
-ufw enable
-ufw status
+git pull
+bash scripts/sync-common.sh                                        # 仅公共模块变更时需要
+docker compose -p mini-spread-user -f backend/user-service/docker-compose.yml up -d --build   # 只重建变更单元
 ```
 
-> Docker 发布的端口（Nginx 的 80/443）走 iptables NAT，不受 ufw 规则管控，无需放行；ufw 在这里保护的是 MySQL/Redis 等宿主机裸装服务。
+#### 9. （可选加固）启用 ufw 系统防火墙
+
+（安全组之外的第二道防线。规则同旧版：SSH 仅放行出口 IP；ufw allow from 172.16.0.0/12 to any port 3306/6379；DEFAULT_FORWARD_POLICY="ACCEPT"；最后 enable。Nginx 为 host 网络直接监听 80/443，非容器发布端口，须确保 ufw 放行 80/443，否则业务中断。）
 
 ---
 
@@ -1766,7 +1690,7 @@ ufw status
 | 环境 | 入口 | 用户服务 | 管理服务 | 推荐服务 | 日志服务 | 定时任务 |
 |------|------|----------|----------|----------|----------|----------|
 | 本地开发 | 各端口直连 | :8081 | :8082 | :8083 | :8084 | :8085（内部） |
-| CVM 生产 | Nginx :443 | 内网 :8081 | 内网 :8082 | 内网 :8083 | 内网 :8084 | 内网 :8085 |
+| CVM 生产 | Nginx :443 | 127.0.0.1 :8081 | 127.0.0.1 :8082 | 127.0.0.1 :8083 | 127.0.0.1 :8084 | 不发布 |
 
 ### COS Bucket 准备
 
@@ -1775,7 +1699,7 @@ ufw status
 1. 创建 COS Bucket，**私有读写**权限
 2. 配置 CDN 加速域名，开启**回源鉴权**（CDN 使用 COS 授权访问私有 Bucket）
 3. 获取 SecretId/SecretKey（[CAM 访问管理](https://console.cloud.tencent.com/cam/capi)）
-4. 填入 `.env` 的 `COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_CDN_DOMAIN`
+4. 填入 `backend/video-admin-service/.env` 的 `COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_CDN_DOMAIN`
 5. CDN 控制台开启**URL 鉴权（类型D）**：主密钥与 `.env` 的 `MINI_SPREAD_CDN_AUTH_KEY` 一致，时间戳格式选**十进制**，有效时长 ≥ 600 秒
 6. 填入 `.env` 的 `MINI_SPREAD_CDN_AUTH_KEY`（admin-service / recommend-service 启动必填，空则启动失败）
 
@@ -1797,7 +1721,7 @@ ufw status
 | 日志异步 | `@EnableAsync` + `@Async`，不阻塞前端响应 |
 | COS 安全 | Bucket 私有读写，CDN 回源鉴权访问，预签名 URL 上传；下发 CDN URL 带 TypeD 鉴权签名（`MINI_SPREAD_CDN_AUTH_KEY`，空则两服务启动失败） |
 | 文件上传 | 视频数据不经过 CVM（预签名 URL 直传 COS），零带宽消耗 |
-| 端口 | Nginx 80/443 对外；应用 8081-8085 仅内网 |
+| 端口 | Nginx 80/443 对外（host 网络）；应用端口仅绑 127.0.0.1（job-service 不发布） |
 | 管理端认证 | 单账号（.env 配置），JWT 24h 过期，localStorage 存储 |
 | 认证范围 | 管理端 `/api/admin/**` 需 JWT（jjwt 0.12，24h）；小程序读取路径 `/api/video/**` 需 token（缺/坏/过期 → HTTP 401）；`/api/user/login` 免鉴权（微信失败回落 visitor，双失败 401）；上报 `/api/log/**` 不鉴权仅解析身份 |
 | 上报链路不设防 | 上报（`/api/log/**`）token 不验签不验过期，伪造上报（刷播放数/污染他人曝光 ZSet）仍可行——属接受风险；防身份伪造只覆盖读取路径（`/api/video/**`） |
@@ -1806,5 +1730,5 @@ ufw status
 | 配置管理 | .env → Docker Compose env → Spring ${}；敏感信息不入 git |
 | MySQL/Redis | CVM 裸装（不在 Docker），后续可平滑迁移 TencentDB |
 | SecretKey 安全 | 永不出 CVM，仅在签名那一刻使用，签名 URL 10 分钟过期 |
-| SSL 证书 | `config/ssl/` 已加入 .gitignore，永不入库 |
-| Nginx 配置 | 模板化（config/nginx.conf，Compose 挂载为模板 envsubst 替换），域名/证书路径通过 .env 注入 |
+| SSL 证书 | `deploy/nginx/ssl/` 已加入 .gitignore，永不入库 |
+| Nginx 配置 | 模板化（deploy/nginx/nginx.conf，Compose 挂载为模板 envsubst 替换），域名/证书路径通过 deploy/nginx/.env 注入 |

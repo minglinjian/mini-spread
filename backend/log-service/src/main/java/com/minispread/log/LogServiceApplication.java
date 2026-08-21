@@ -12,7 +12,7 @@ import org.springframework.scheduling.annotation.EnableAsync;
  *
  * 纯上报服务: 不调任何其他服务，不做计数或统计
  */
-@SpringBootApplication
+@SpringBootApplication(scanBasePackages = "com.minispread")
 @MapperScan("com.minispread.log.mapper")
 @EnableAsync  // 开启异步（日志异步写入）
 public class LogServiceApplication {

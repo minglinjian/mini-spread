@@ -13,9 +13,12 @@ target/
 .env
 
 # SSL certificates — never commit
-config/ssl/
+deploy/nginx/ssl/
 
 # Claude / Superpowers
 .claude/
 .superpowers/
 docs/superpowers/
+
+# Common jar 分发产物（scripts/sync-common.sh 生成）
+backend/*/lib/

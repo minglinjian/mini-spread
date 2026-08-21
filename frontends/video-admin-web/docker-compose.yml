@@ -1,0 +1,14 @@
+# ============================================================
+# 管理后台 — 独立部署单元（node 构建 → nginx 托管）
+# 启动: docker compose -p mini-spread-admin-web up -d --build
+# 无环境变量需求，无需 .env
+# ============================================================
+services:
+  admin-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mini-spread-admin-web
+    ports:
+      - "127.0.0.1:8086:80"   # 仅本机回环，由主 nginx /admin/ 反代
+    restart: unless-stopped

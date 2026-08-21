@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  统一日志配置（唯一真相，位于 minispread-common 内，classpath 加载）
+  约定：各服务目录禁止再放 logback 配置文件，避免双份歧义。
+  修改此文件后需重建 common（scripts/sync-common.sh）并重建服务镜像。
+-->
+<configuration>
+    <!-- 服务名注入：每条日志带服务标识，聚合查看/多服务混跑时可区分 -->
+    <springProperty scope="context" name="APP_NAME" source="spring.application.name" defaultValue="unknown"/>
+
+    <!-- 统一输出格式（纯文本、无 ANSI 彩色，便于 docker logs 采集与复制） -->
+    <property name="PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%X{traceId:-}] [${APP_NAME}] [%thread] %-5level %logger{40} - %msg%n"/>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>${PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+
+    <!-- dev: 业务日志与 MyBatis SQL（SLF4J）DEBUG；prod: INFO -->
+    <springProfile name="dev">
+        <logger name="com.minispread" level="DEBUG"/>
+    </springProfile>
+    <springProfile name="prod">
+        <logger name="com.minispread" level="INFO"/>
+    </springProfile>
+</configuration>

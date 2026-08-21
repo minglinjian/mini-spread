@@ -9,7 +9,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * 端口: 8081
  * 数据表: t_user
  */
-@SpringBootApplication
+@SpringBootApplication(scanBasePackages = "com.minispread")
 @MapperScan("com.minispread.user.mapper")
 public class UserServiceApplication {
 

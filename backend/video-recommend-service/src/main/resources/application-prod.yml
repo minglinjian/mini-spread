@@ -32,8 +32,8 @@ mybatis-plus:
 mini-spread:
   auth:
     secret: ${MINI_SPREAD_AUTH_SECRET}  # 小程序 JWT 验签密钥（无默认值，强制环境变量）
-  cdn-domain: ${COS_CDN_DOMAIN}
   cdn:
+    domain: ${COS_CDN_DOMAIN}
     auth-key: ${MINI_SPREAD_CDN_AUTH_KEY}  # CDN TypeD 鉴权密钥（与 CDN 控制台一致；空 = 启动失败，fail-fast）
   recommend:
     history-max-size: 200        # 下发记录 ZSet 最大容量
@@ -44,7 +44,3 @@ mini-spread:
       strategies:
         - name: popular
           size: 100
-
-logging:
-  level:
-    com.minispread: info

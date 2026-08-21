@@ -22,6 +22,13 @@
     </properties>
 
     <dependencies>
+        <!-- 公共模块（CDN 签名 / Redis 配置 / 统一日志）— 版本固定 1.0.0，分发见 scripts/sync-common.sh -->
+        <dependency>
+            <groupId>com.minispread</groupId>
+            <artifactId>minispread-common</artifactId>
+            <version>1.0.0</version>
+        </dependency>
+
         <!-- Spring Boot JDBC (JdbcTemplate) — 无 Web，不启动 Tomcat -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

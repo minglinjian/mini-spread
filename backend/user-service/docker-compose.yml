@@ -1,0 +1,27 @@
+# ============================================================
+# 用户服务 — 独立部署单元
+# 启动: docker compose -p mini-spread-user up -d --build
+# 前置: 仓库根目录执行 bash scripts/sync-common.sh（生成 lib/minispread-common-1.0.0.jar）
+# ============================================================
+services:
+  user-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mini-spread-user
+    ports:
+      - "127.0.0.1:8081:8081"   # 仅本机回环，对外唯一入口是 nginx（80/443）
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      MYSQL_HOST: ${MYSQL_HOST}
+      MYSQL_PORT: ${MYSQL_PORT}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USERNAME: ${MYSQL_USERNAME}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      WECHAT_APPID: ${WECHAT_APPID:-wx39b3ab77d63e9dee}
+      WECHAT_SECRET: ${WECHAT_SECRET:-}
+      WECHAT_CONNECT_TIMEOUT: ${WECHAT_CONNECT_TIMEOUT:-3000}
+      WECHAT_READ_TIMEOUT: ${WECHAT_READ_TIMEOUT:-5000}
+      MINI_SPREAD_AUTH_SECRET: ${MINI_SPREAD_AUTH_SECRET}
+    restart: unless-stopped

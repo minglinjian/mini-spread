@@ -8,7 +8,11 @@ FROM maven:3.9-eclipse-temurin-8 AS build
 WORKDIR /app
 COPY settings.xml /root/.m2/settings.xml
 COPY pom.xml .
-# 预先下载依赖（利用 Docker 缓存层）
+# 公共 jar（scripts/sync-common.sh 生成 lib/）：构建容器仓库全新，
+# 看不到宿主机 ~/.m2，先把 lib 内 jar+pom 装入构建容器本地仓库
+COPY lib ./lib
+RUN mvn -q install:install-file -Dfile=lib/minispread-common-1.0.0.jar \
+    -DpomFile=lib/minispread-common-1.0.0.pom
 RUN mvn dependency:go-offline -B -q
 COPY src ./src
 RUN mvn package -DskipTests -B -q

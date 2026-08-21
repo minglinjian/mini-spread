@@ -1,6 +1,7 @@
-package com.minispread.admin.util;
+package com.minispread.common.cdn;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
@@ -8,21 +9,23 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
 /**
- * 腾讯云 CDN URL 鉴权（TypeD）签名器
+ * 腾讯云 CDN URL 鉴权（TypeD）签名器（公共模块版）
  *
  * 算法（与 CDN 控制台「URL 鉴权 - 类型D」一致）:
  *   URL:  https://<cdn域名>/<文件路径>?sign=<md5>&t=<十进制Unix秒>
  *   签名: md5 = MD5(鉴权密钥 + 文件路径 + 时间戳)，参数间无分隔符，文件路径以 / 开头
  *   CDN 校验: t + 有效时长(控制台配置) >= 当前时间 且 md5 一致，否则 403
  */
+// 宽扫描下仅在有 CDN 密钥配置的服务注册，避免 user/log/job 因占位符缺失启动失败
 @Component
+@ConditionalOnProperty(prefix = "mini-spread.cdn", name = "auth-key")
 public class CdnUrlSigner {
 
     private final String authKey;
     private final String cdnDomain;
 
     public CdnUrlSigner(@Value("${mini-spread.cdn.auth-key}") String authKey,
-                        @Value("${mini-spread.cos.cdn-domain}") String cdnDomain) {
+                        @Value("${mini-spread.cdn.domain}") String cdnDomain) {
         // fail-fast: CDN 开启 TypeD 鉴权后，密钥缺失会让所有下发 URL 静默 403，
         // 宁可启动失败也不下发无鉴权的裸 URL
         if (authKey == null || authKey.trim().isEmpty()) {

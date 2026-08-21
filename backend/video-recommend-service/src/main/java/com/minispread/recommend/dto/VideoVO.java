@@ -1,7 +1,7 @@
 package com.minispread.recommend.dto;
 
 import com.minispread.recommend.entity.Video;
-import com.minispread.recommend.util.CdnUrlSigner;
+import com.minispread.common.cdn.CdnUrlSigner;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 

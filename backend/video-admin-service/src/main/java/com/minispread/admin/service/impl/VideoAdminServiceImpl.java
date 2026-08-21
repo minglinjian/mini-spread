@@ -7,7 +7,7 @@ import com.minispread.admin.mapper.VideoMapper;
 import com.minispread.admin.service.VideoAdminService;
 import com.minispread.admin.config.CosConfig;
 import com.minispread.admin.storage.CosStorageService;
-import com.minispread.admin.util.CdnUrlSigner;
+import com.minispread.common.cdn.CdnUrlSigner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 

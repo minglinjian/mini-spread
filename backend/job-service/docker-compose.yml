@@ -1,0 +1,24 @@
+# ============================================================
+# 定时任务服务 — 独立部署单元
+# 启动: docker compose -p mini-spread-job up -d --build
+# 前置: 仓库根目录执行 bash scripts/sync-common.sh（生成 lib/minispread-common-1.0.0.jar）
+# 说明: 无 HTTP 接口（web-application-type: none），不发布端口
+# ============================================================
+services:
+  job-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mini-spread-job
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      MYSQL_HOST: ${MYSQL_HOST}
+      MYSQL_PORT: ${MYSQL_PORT}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USERNAME: ${MYSQL_USERNAME}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    restart: unless-stopped

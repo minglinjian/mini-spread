@@ -10,7 +10,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * 三步流水线: 召回只读 Redis → 特征过滤读 Redis(video:feature:{id}) → 按 ID 补全读 MySQL(t_video_info)
  * Redis: user/visitor:history:{id} 与 user/visitor:exposure:{id}（ZSet 去重，TTL 可配置）, video:popular (ZSet, 由 job-service 写入)
  */
-@SpringBootApplication
+@SpringBootApplication(scanBasePackages = "com.minispread")
 @MapperScan("com.minispread.recommend.mapper")
 public class RecommendServiceApplication {
 

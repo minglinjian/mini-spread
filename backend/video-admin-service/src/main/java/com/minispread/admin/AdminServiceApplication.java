@@ -9,7 +9,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * 端口: 8082
  * 数据表: t_video_info
  */
-@SpringBootApplication
+@SpringBootApplication(scanBasePackages = "com.minispread")
 @MapperScan("com.minispread.admin.mapper")
 public class AdminServiceApplication {
 

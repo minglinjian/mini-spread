@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-mini-spread：短视频信息流学习项目。C 端为微信小程序（feed 流），B 端为 PC Web 视频管理后台。后端为 5 个独立 Spring Boot 微服务，**服务间没有任何 HTTP 调用**，全部通过共享 MySQL（各服务各管各表）+ 共享 Redis（约定 key）协调。视频/封面文件存腾讯云 COS（私有桶 + CDN 回源鉴权），客户端经预签名 URL 直传，文件永不经过 CVM；后端下发 CDN URL 带腾讯云 TypeD 鉴权签名（`CdnUrlSigner`，密钥 `MINI_SPREAD_CDN_AUTH_KEY`，空则 admin/recommend 启动失败）。生产部署为腾讯云 CVM 上 Docker Compose（5 服务 + Nginx），MySQL/Redis 裸装于 CVM。
+mini-spread：短视频信息流学习项目。C 端为微信小程序（feed 流），B 端为 PC Web 视频管理后台。后端为 5 个独立 Spring Boot 微服务，**服务间没有任何 HTTP 调用**，全部通过共享 MySQL（各服务各管各表）+ 共享 Redis（约定 key）协调。视频/封面文件存腾讯云 COS（私有桶 + CDN 回源鉴权），客户端经预签名 URL 直传，文件永不经过 CVM；后端下发 CDN URL 带腾讯云 TypeD 鉴权签名（`CdnUrlSigner`，密钥 `MINI_SPREAD_CDN_AUTH_KEY`，空则 admin/recommend 启动失败）。生产部署为腾讯云 CVM 上 7 个独立 Docker Compose 部署单元（5 服务 + admin-web + Nginx），MySQL/Redis 裸装于 CVM。
 
 ## 目录结构
 
@@ -14,8 +14,10 @@ mini-spread：短视频信息流学习项目。C 端为微信小程序（feed �
 | `backend/data/schema.sql` | 共享 MySQL 建表脚本 |
 | `frontends/wechat-app/` | 微信小程序（原生，无 npm 构建） |
 | `frontends/video-admin-web/` | 管理后台（React 19 + Vite 8 + TS + Ant Design 6） |
-| `config/nginx.conf` | Nginx 反向代理（唯一对外入口，路由按 `/api/<域>/*` 前缀） |
-| `docker-compose.yml` / `.env.example` | 一键编排与配置模板 |
+| `deploy/nginx/` | Nginx 独立部署单元（host 网络，唯一对外入口，路由按 `/api/<域>/*` 前缀反代 127.0.0.1） |
+| `backend/<service>/docker-compose.yml` + `.env.example` | 各服务独立部署单元（compose 项目名 `mini-spread-<域>`，端口仅绑 127.0.0.1，job-service 不发布） |
+| `backend/minispread-common/` | 公共模块：CdnUrlSigner / RedisConfig / 统一 logback-spring.xml（版本固定 1.0.0） |
+| `scripts/` | sync-common.sh（公共 jar 构建分发）、start-all.sh / stop-all.sh（按序启停 7 单元） |
 | `docs/design.md` | 项目总设计文档（唯一"当前设计态"） |
 | `docs/superpowers/` | 过程性 spec/plan 归档 |
 
@@ -29,14 +31,14 @@ mini-spread：短视频信息流学习项目。C 端为微信小程序（feed �
 | log-service | 8084 | 行为日志落库 + 曝光 ZSet 实时写入 |
 | job-service | 8085 | **无 HTTP 接口**（`web-application-type: none`），定时聚合计数 + 重建热门缓存 |
 
-- Nginx 路由：`/api/user/*`→8081、`/api/admin/*`→8082、`/api/video/*`→8083、`/api/log/*`→8084、`/admin/`→管理后台构建产物（`video-admin-web/dist`）静态托管。
-- 端口：本地 mvn 直跑时各端口直连宿主机（8081~8085）；Compose/生产环境下服务端口仅内网 `expose`，唯一入口是 Nginx 80/443。
+- Nginx 路由：`/api/user/*`→127.0.0.1:8081、`/api/admin/*`→8082、`/api/video/*`→8083、`/api/log/*`→8084、`/admin/`→8086（admin-web 独立容器；nginx 为 host 网络唯一对外入口）。
+- 端口：本地 mvn 直跑时各端口直连宿主机（8081~8085）；Compose/生产环境下服务端口仅绑 127.0.0.1（job-service 不发布），唯一对外入口是 host 网络的 Nginx 80/443。
 
 ## 常用命令
 
 ### 后端（本地 mvn 直跑，日常开发）
 
-前置：本地 MySQL 8 / Redis 7 容器 + 导入 `backend/data/schema.sql`（命令见 design.md「部署指南」；localhost、root/root、Redis 无密码）。
+前置：本地 MySQL 8 / Redis 7 + 导入 `backend/data/schema.sql`（命令见 design.md「部署指南」；localhost、root/root、Redis 无密码）；首次或公共模块变更后先 `cd backend/minispread-common && mvn -s settings.xml install`。
 
 ```bash
 cd backend/<service>
@@ -51,15 +53,18 @@ SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run
 ### 后端（Docker Compose，完整联调 / 与 CVM 同构）
 
 ```bash
-cp .env.example .env            # 填入 COS 密钥等（本地也用 COS）
-mkdir -p config/ssl && openssl req -x509 -newkey rsa:2048 \
-  -keyout config/ssl/api.example.com.key -out config/ssl/api.example.com.pem \
-  -days 3650 -nodes -subj "/CN=api.example.com"   # 自签证书，切勿提交
-docker compose up -d --build    # 首次构建 10~30 分钟（Maven 全量下载）
+bash scripts/sync-common.sh   # 构建 minispread-common：mvn install 进 ~/.m2 + jar/pom 拷入各服务 lib/
+# 各部署单元独立启停（项目名见 design.md 部署单元清单；nginx 最后起）:
+docker compose -p mini-spread-user -f backend/user-service/docker-compose.yml up -d --build
+# ...其余单元同理；或一键全栈:
+bash scripts/start-all.sh     # 先 sync-common，再按序起 7 单元（nginx 最后）
+bash scripts/stop-all.sh      # 逆序停止
 ```
 
-- compose 自动读取 `.env`；`SPRING_PROFILES_ACTIVE` 默认 `prod`，本地联调在 `.env` 中改 `dev`。
-- `application-prod.yml` 无默认值，强制从环境变量读取。
+- 各单元在**自己的目录**放 `.env`（`cp .env.example .env`）；本地容器联调时 MySQL/Redis 填 `host.docker.internal`、`SPRING_PROFILES_ACTIVE=dev`；CVM 填内网 IP。
+- 公共 jar 变更后：`bash scripts/sync-common.sh`，再重建受影响服务镜像。
+- compose 自动读取单元目录内 `.env`；`SPRING_PROFILES_ACTIVE` 默认 `prod`，`application-prod.yml` 无默认值、全部强制环境变量。
+- 本地自签证书：`mkdir -p deploy/nginx/ssl && openssl req -x509 -newkey rsa:2048 -keyout deploy/nginx/ssl/api.example.com.key -out deploy/nginx/ssl/api.example.com.pem -days 3650 -nodes -subj "/CN=api.example.com"`（切勿提交）。
 - MySQL 8 / Redis 7 不在 compose 内，需自行提供。
 
 ### 管理后台 frontends/video-admin-web
@@ -85,11 +90,11 @@ Node.js ≥ 20.19（Vite 8 要求）。
 | Profile | `dev`：默认值齐全，开箱可启动 | `prod`：无默认值，全部强制环境变量 |
 | MySQL / Redis | Docker 容器（localhost，root/root） | CVM 裸装（apt，强密码，3306/6379 仅内网） |
 | COS | 开发 Bucket（凭证填 `.env` / shell 环境变量） | 生产 Bucket |
-| SSL | 自签名证书（`config/ssl`，切勿提交） | 真实证书；推荐腾讯云 CDN 做 HTTPS 终止，源站 Nginx 只留 80 |
-| 管理后台 | `npm run dev`（5173，代理 localhost:8082） | 宿主机 Node.js 20+ 执行 `npm run build`，`dist/` 挂载进 Nginx 以 `/admin/` 托管 |
-| 端口 | 各端口直连宿主机（8081~8085） | 仅 Nginx 80/443 对外（安全组），应用端口仅内网 |
+| SSL | 自签名证书（`deploy/nginx/ssl`，切勿提交） | 真实证书；推荐腾讯云 CDN 做 HTTPS 终止，源站 Nginx 只留 80 |
+| 管理后台 | `npm run dev`（5173，代理 localhost:8082） | 独立容器（node 构建 → nginx 托管），127.0.0.1:8086，主 Nginx `/admin/` 反代；宿主机无需 Node |
+| 端口 | 各端口直连宿主机（8081~8085） | 服务端口仅绑 127.0.0.1；仅 Nginx 80/443 对外（host 网络 + 安全组） |
 | 域名 | hosts 指向 127.0.0.1 | 已备案域名，DNS 指向 CVM 公网 IP |
-| JDK / Maven | 宿主机需系统 Maven（直跑用） | 仅存在于 Docker 构建镜像内，宿主机不需要 |
+| JDK / Maven | 宿主机需系统 Maven（直跑/公共模块构建用） | 仅存在于 Docker 构建镜像内，宿主机不需要（公共模块用一次性 maven 容器构建） |
 
 ## 架构大图
 
@@ -121,8 +126,8 @@ Node.js ≥ 20.19（Vite 8 要求）。
 
 ### 密钥与环境变量
 
-- **禁止读取/修改 `.env`**；只允许读写 `.env.example`。修改 `.env.example` 后提示用户自行同步 `.env`。
-- `.env`、`config/ssl/` 已 gitignore，永不提交；`WECHAT_SECRET` / session_key 严禁落日志。
+- **禁止读取/修改 `.env`**；只允许读写 `.env.example`。修改 `.env.example` 后提示用户自行同步 `.env`。各部署单元各自持有一份 `.env`（`cp .env.example .env`），**只含本单元消费的变量**；跨服务共享密钥各 .env 值必须一致：`MINI_SPREAD_AUTH_SECRET`（user + recommend 两处）、`MINI_SPREAD_CDN_AUTH_KEY`（admin + recommend 两处）。
+- 各单元 `.env`、`deploy/nginx/ssl/`、`backend/*/lib/` 已 gitignore，永不提交；`WECHAT_SECRET` / session_key 严禁落日志。
 
 ### 技术栈约束
 
@@ -142,4 +147,4 @@ Node.js ≥ 20.19（Vite 8 要求）。
 
 ### 现状
 
-- 全仓库**没有任何自动化测试**（无测试目录、Docker 构建 `-DskipTests`）。新增测试属于引入新实践，先与用户确认。
+- 仅 `minispread-common` 的 CdnUrlSigner 有 JUnit 5 单元测试（全库首个）；5 个服务侧仍无测试（Docker 构建 `-DskipTests`）。服务侧新增测试属于引入新实践，先与用户确认。

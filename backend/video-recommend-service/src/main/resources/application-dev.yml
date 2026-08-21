@@ -25,7 +25,6 @@ spring:
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
   global-config:
     db-config:
       id-type: auto
@@ -33,8 +32,8 @@ mybatis-plus:
 mini-spread:
   auth:
     secret: ${MINI_SPREAD_AUTH_SECRET:mini-spread-auth-dev-secret-0123456789abcdef}  # 小程序 JWT 验签密钥（与 user-service 一致）
-  cdn-domain: ${COS_CDN_DOMAIN:https://mini-spread-dev-1250000000.cos.ap-guangzhou.myqcloud.com}
   cdn:
+    domain: ${COS_CDN_DOMAIN:https://mini-spread-dev-1250000000.cos.ap-guangzhou.myqcloud.com}
     auth-key: ${MINI_SPREAD_CDN_AUTH_KEY:}  # CDN TypeD 鉴权密钥（与 CDN 控制台一致；空 = 启动失败，fail-fast）
   recommend:
     history-max-size: 200        # 下发记录 ZSet 最大容量
@@ -45,7 +44,3 @@ mini-spread:
       strategies:
         - name: popular
           size: 100
-
-logging:
-  level:
-    com.minispread: debug

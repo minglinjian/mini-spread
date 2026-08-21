@@ -1,0 +1,24 @@
+# ============================================================
+# Nginx — 独立部署单元（唯一对外入口）
+# 启动: docker compose -p mini-spread-nginx up -d
+# network_mode: host — 直接共享宿主机网络栈，反代 127.0.0.1:808X
+#   （bridge 容器访问 127.0.0.1 是自身回环，够不到宿主机发布端口）
+# 依赖: 6 个服务单元已启动（scripts/start-all.sh 保证顺序，nginx 最后起）
+# 注意: Docker Desktop（macOS）的 host 网络需在设置中开启；本地联调
+#   如不可用，临时改用 extra_hosts: host.docker.internal:host-gateway
+#   并把 nginx.conf 的 127.0.0.1 换成 host.docker.internal（仅本地，不入库）
+# ============================================================
+services:
+  nginx:
+    image: nginx:alpine
+    container_name: mini-spread-nginx
+    network_mode: host
+    volumes:
+      - ./nginx.conf:/etc/nginx/templates/default.conf.template:ro
+      - ./ssl:/etc/nginx/ssl:ro
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      NGINX_SERVER_NAME: ${NGINX_SERVER_NAME}
+      NGINX_SSL_CERT: ${NGINX_SSL_CERT}
+      NGINX_SSL_CERT_KEY: ${NGINX_SSL_CERT_KEY}
+    restart: unless-stopped

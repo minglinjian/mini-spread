@@ -25,7 +25,6 @@ public class CosConfig {
     private String secretKey;
     private String region;
     private String bucket;
-    private String cdnDomain;
 
     @Bean(destroyMethod = "shutdown")
     public COSClient cosClient() {

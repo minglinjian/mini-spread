@@ -30,17 +30,13 @@ mini-spread:
     secret-key: ${COS_SECRET_KEY}
     region: ${COS_REGION}
     bucket: ${COS_BUCKET}
-    cdn-domain: ${COS_CDN_DOMAIN}
   cdn:
+    domain: ${COS_CDN_DOMAIN}            # CDN 域名（公共 CdnUrlSigner 读取）
     auth-key: ${MINI_SPREAD_CDN_AUTH_KEY}  # CDN TypeD 鉴权密钥（与 CDN 控制台一致；空 = 启动失败，fail-fast）
 
 admin:
   username: ${ADMIN_USERNAME}
   password: ${ADMIN_PASSWORD}
   jwt:
-    secret: ${JWT_SECRET}
+    secret: ${MINI_SPREAD_ADMIN_JWT_SECRET}
     expiration: 86400000
-
-logging:
-  level:
-    com.minispread: info

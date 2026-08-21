@@ -8,7 +8,7 @@ import com.minispread.recommend.entity.Video;
 import com.minispread.recommend.mapper.VideoMapper;
 import com.minispread.recommend.recall.RecallManager;
 import com.minispread.recommend.service.RecommendService;
-import com.minispread.recommend.util.CdnUrlSigner;
+import com.minispread.common.cdn.CdnUrlSigner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
