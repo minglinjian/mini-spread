@@ -14,6 +14,8 @@
 
 **鉴权**：`/api/video/**` 全部由 `AuthInterceptor` 校验 token（缺/非 Bearer/验签失败/过期/type 非法 → HTTP 401）。身份（`authUserId`/`authVisitorId`/`authType`）由拦截器从 token 解析注入 request attribute，**Controller 不接收明文身份参数**。`USER_AUTH_SECRET` 与 user-service 共用（与管理端密钥相互独立）。
 
+**限流**：`/api/video/**` 全部由 `RateLimitInterceptor` 两级限速（鉴权之后执行）：全局 QPS（`rl:video:global`）+ 按身份 QPS（`rl:video:user:{userId}` / `rl:video:visitor:{visitorId}`，固定窗口 1 秒 INCR，Lua 原子）。超限 → HTTP 200 + `{"code":429,"message":"请求过于频繁，请稍后再试"}`（小程序走错误分支，不触发重登）；Redis 计数失败 fail-open 放行。阈值配置见「配置」节。
+
 响应：
 
 ```json
@@ -60,6 +62,8 @@
 | `video:feature:{videoId}` | 读 | 特征 JSON `{"cate":..,"keyword":..}`（job-service 写入，TTL 7 天） |
 | `user/visitor:exposure:{id}` | 读 | 曝光去重 ZSet（log-service 实时写入，容量 500，TTL 7 天） |
 | `user/visitor:history:{id}` | 写 | 下发去重 ZSet（容量 200，TTL 30 分钟） |
+| `rl:video:global` | 读+写（自用） | 全局限流计数（固定窗口 1 秒，TTL 即窗口） |
+| `rl:video:user:{userId}` / `rl:video:visitor:{visitorId}` | 读+写（自用） | 按身份限流计数（固定窗口 1 秒，TTL 即窗口） |
 
 - 有 userId 用 `user:` key，否则用 `visitor:` key，只写/只认一个（身份来自 token）
 - 每份去重数据读取失败独立降级为空集（不阻塞推荐）
@@ -78,7 +82,14 @@ mini-spread:
       strategies:
         - name: popular         # 策略名 = RecallStrategy.name()
           size: 100             # 该策略召回数量
+  rate-limit:
+    enabled: true              # 限流总开关
+    global-qps: 1000           # /api/video/** 全局每秒上限（<= 0 = 不限）
+    user-qps: 10               # 登录用户每秒配额（<= 0 = 不限）
+    visitor-qps: 10            # 游客每秒配额（<= 0 = 不限）
 ```
+
+`enabled` 在 prod 不设环境变量（代码默认 true，仅用于紧急停用）。
 
 召回策略可扩展：实现 `RecallStrategy` 接口（name + recall(size)，只读 Redis）+ 配置启用即可，`RecallManager` 自动收集所有策略 Bean。
 
@@ -89,6 +100,8 @@ config/AuthInterceptor   # 校验 /api/video/**，解析 sub/type 注入 request
 config/JwtUtil           # 验签解析（jjwt 0.12；ExpiredJwtException → 401）
 config/AuthProperties    # mini-spread.auth.secret（与 user-service 共用同一密钥）
 config/RecallProperties  # 召回策略配置
+config/RateLimitInterceptor  # 限流拦截器（鉴权后）：全局+按身份两级固定窗口计数，超限 429
+config/RateLimitProperties   # 限流配置（mini-spread.rate-limit.*）
 cache/VideoCache         # 特征缓存分批 MGET
 recall/                  # RecallStrategy 接口 + PopularRecallStrategy + RecallManager
 controller/RecommendController / service/RecommendServiceImpl
@@ -101,6 +114,8 @@ controller/RecommendController / service/RecommendServiceImpl
 | `USER_AUTH_SECRET` | 小程序 JWT 验签密钥，**必须与 user-service 完全一致** |
 | `CDN_AUTH_KEY` | CDN TypeD 鉴权密钥，**必须与 video-admin-service 一致**，空则启动失败 |
 | `RECOMMEND_VALID_CATES` | 分类白名单（逗号分隔），空 = 拦截全部返回空列表 |
+| `RECOMMEND_RATE_LIMIT_GLOBAL_QPS` | 全局限速阈值（每秒），`<= 0` 不限；prod 缺失则启动失败 |
+| `RECOMMEND_RATE_LIMIT_USER_QPS` / `RECOMMEND_RATE_LIMIT_VISITOR_QPS` | 按身份限速阈值（每秒），`<= 0` 不限；prod 缺失则启动失败 |
 | `COS_CDN_DOMAIN` / `MYSQL_*` / `REDIS_*` | CDN 域名 / 共享 MySQL / 共享 Redis |
 
 ## 运行

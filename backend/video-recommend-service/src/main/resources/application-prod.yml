@@ -44,3 +44,8 @@ mini-spread:
       strategies:
         - name: popular
           size: 100
+  rate-limit:
+    # 三个阈值强制环境变量（无默认值，缺失则启动失败）；<= 0 = 该级不限
+    global-qps: ${RECOMMEND_RATE_LIMIT_GLOBAL_QPS}
+    user-qps: ${RECOMMEND_RATE_LIMIT_USER_QPS}
+    visitor-qps: ${RECOMMEND_RATE_LIMIT_VISITOR_QPS}

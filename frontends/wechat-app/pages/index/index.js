@@ -218,7 +218,7 @@ Page({
       console.error('加载视频失败:', err)
       this.setData({ loading: false, loadingMore: false })
       this._loadInFlight--
-      wx.showToast({ title: '加载失败', icon: 'none' })
+      wx.showToast({ title: err && err.code === 429 ? '请求过于频繁，请稍后再试' : '加载失败', icon: 'none' })
     })
   },
 

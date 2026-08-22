@@ -44,3 +44,8 @@ mini-spread:
       strategies:
         - name: popular
           size: 100
+  rate-limit:
+    enabled: true
+    global-qps: 1000   # 全局每秒上限（本地宽松，防调试误伤）
+    user-qps: 10       # 登录用户每秒配额
+    visitor-qps: 10    # 游客每秒配额
