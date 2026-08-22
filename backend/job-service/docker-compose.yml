@@ -1,7 +1,7 @@
 # ============================================================
-# 定时任务服务 — 独立部署单元
+# 定时任务服务 — 独立部署单元（独立一台 CVM）
 # 启动: docker compose -p mini-spread-job up -d --build
-# 前置: 仓库根目录执行 bash scripts/sync-common.sh（生成 lib/minispread-common-1.0.0.jar）
+# 前置: 构建并分发公共 jar 到本目录 lib/（见 backend/minispread-common/README.md）
 # 说明: 无 HTTP 接口（web-application-type: none），不发布端口
 # ============================================================
 services:

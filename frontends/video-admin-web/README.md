@@ -13,6 +13,43 @@ npm run lint     # oxlint
 
 Node.js ≥ 20.19（Vite 8 要求）。
 
+## 部署
+
+### 本地部署（开发）
+
+```bash
+npm install
+npm run dev    # http://localhost:5173，/api 代理到 localhost:8082（本地直跑的 video-admin-service）
+```
+
+### CVM 部署（独立一台 CVM，prod）
+
+```bash
+# 1. 新机装 Docker + 安全组（22 仅运维 IP；8086 仅 nginx 机内网 IP）
+# 2. clone 仓库
+git clone <仓库地址> /opt/mini-spread
+# 3. 启动（容器内 node 构建 → nginx 托管，无需 .env）
+cd /opt/mini-spread/frontends/video-admin-web
+docker compose -p mini-spread-admin-web up -d --build
+```
+
+### 更新重启
+
+```bash
+cd /opt/mini-spread && git pull
+cd frontends/video-admin-web
+docker compose -p mini-spread-admin-web up -d --build   # 重建镜像并重启
+docker compose -p mini-spread-admin-web restart         # 仅重启（不动镜像）
+```
+
+### 日志/状态
+
+```bash
+docker compose -p mini-spread-admin-web ps              # 容器状态
+docker compose -p mini-spread-admin-web logs -f         # 跟随日志
+docker logs mini-spread-admin-web --tail 100            # 最近 100 行
+```
+
 ## 路由
 
 | 路径 | 页面 | 认证 |

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # ============================================================
-# 构建 minispread-common 并双路分发：
-#  1) mvn install 进本地仓库（开发机直跑 spring-boot:run 解析依赖）
-#  2) jar+pom 拷入各服务 lib/（Docker 构建阶段 install:install-file 用）
-# 依赖：宿主机有 Maven 直接用；没有（如生产 CVM）用一次性 maven 容器，
-#      保持「宿主机只需 Docker」。
+# 构建 minispread-common 并分发：
+#  1) mvn install 进本地 Maven 仓库（开发机直跑 spring-boot:run 解析依赖）
+#  2) jar+pom 拷入 5 个服务 lib/（Docker 构建阶段 install:install-file 用）
+# 宿主机无 Maven 时自动用一次性 maven 容器构建；各服务 CVM 上可直接执行本脚本
 # ============================================================
 set -euo pipefail
 

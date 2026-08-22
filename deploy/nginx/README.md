@@ -1,32 +1,30 @@
 # deploy/nginx — Nginx 部署单元
 
-**唯一对外入口**：host 网络监听宿主机 80/443，按 `/api/<域>/*` 前缀反代各服务 127.0.0.1 端口，并托管管理后台静态产物。
+**唯一对外入口**：host 网络监听宿主机 80/443，按 `/api/<域>/*` 前缀反代各服务，并托管管理后台静态产物。
 
 ## 路由表
 
 | 前缀 | 反代目标 |
 |---|---|
-| `/api/user/*` | 127.0.0.1:8081（user-service） |
-| `/api/admin/*` | 127.0.0.1:8082（video-admin-service） |
-| `/api/video/*` | 127.0.0.1:8083（video-recommend-service） |
-| `/api/log/*` | 127.0.0.1:8084（log-service） |
-| `/admin/` | 127.0.0.1:8086（video-admin-web 独立容器，静态托管 dist/） |
+| `/api/user/*` | `UPSTREAM_USER`（user 机内网 IP:8081） |
+| `/api/admin/*` | `UPSTREAM_ADMIN`（admin 机内网 IP:8082） |
+| `/api/video/*` | `UPSTREAM_RECOMMEND`（recommend 机内网 IP:8083） |
+| `/api/log/*` | `UPSTREAM_LOG`（log 机内网 IP:8084） |
+| `/admin/` | `UPSTREAM_ADMIN_WEB`（admin-web 机内网 IP:8086） |
 
-- 反代目标为 127.0.0.1 固定端口（IP 恒定，无需 resolver / 变量式 `proxy_pass`）——重建任一服务单元后**无需重启 nginx**；分机部署时把 `nginx.conf` 中的 127.0.0.1 改为目标机内网 IP
+- 反代目标 IP 由 [.env](.env) 的 `UPSTREAM_*` 注入 [nginx.conf](nginx.conf) 模板（nginx:alpine 启动时 envsubst 替换），改 IP 只改 `.env` 再重启容器，conf 不动
 - `proxy_pass` 用 `$request_uri` 透传原始路径
 - `client_max_body_size 100m`（单视频 ≤100MB）
-- 日志服务 IP 解析依赖的 `X-Forwarded-For` / `X-Real-IP` 透传在 conf 中配置
+- `X-Forwarded-For` / `X-Real-IP` 透传（log-service 客户端 IP 解析依赖）
+- 管理后台 SPA fallback 由 admin-web 容器内 nginx 处理，本层只反代
 
-## 模板化配置
-
-[nginx.conf](nginx.conf) 挂载为 `/etc/nginx/templates/default.conf.template`，nginx:alpine 入口脚本 `20-envsubst-on-templates.sh` 启动时执行 `envsubst`，将 `${NGINX_SERVER_NAME}` / `${NGINX_SSL_CERT}` / `${NGINX_SSL_CERT_KEY}` 替换为容器环境变量实际值（经 `.env` → docker-compose 注入）。
-
-`.env` 变量（模板见 .env.example）：
+## .env 变量（模板见 .env.example）
 
 | 变量 | 说明 |
 |---|---|
 | `NGINX_SERVER_NAME` | 域名 |
 | `NGINX_SSL_CERT` / `NGINX_SSL_CERT_KEY` | 证书/私钥容器内路径 |
+| `UPSTREAM_*` | 5 个上游服务内网 IP（同机部署填 127.0.0.1） |
 
 ## SSL
 
@@ -41,10 +39,43 @@ openssl req -x509 -newkey rsa:2048 \
   -days 3650 -nodes -subj "/CN=api.example.com"
 ```
 
-## 启停
+## 本地部署
+
+前置：本机已装 Docker（macOS Docker Desktop 需在设置中开启 host 网络）；各服务已在本机跑起来（mvn 直跑 localhost:8081~8084 / admin-web 5173）。
 
 ```bash
-docker compose -p mini-spread-nginx -f deploy/nginx/docker-compose.yml up -d --build
+cd deploy/nginx
+cp .env.example .env    # UPSTREAM_* 填 127.0.0.1
+docker compose -p mini-spread-nginx up -d
 ```
 
-整体编排见 `scripts/start-all.sh`（7 单元按序启停，nginx 最后起、最先停）。
+## CVM 部署
+
+```bash
+# 1. clone 仓库
+git clone <仓库地址> /opt/mini-spread && cd /opt/mini-spread/deploy/nginx
+# 2. 证书放入 ssl/（gitignore，不入库）
+# 3. 填 .env：域名 + 证书路径 + 各服务机内网 IP
+cp .env.example .env && vi .env
+# 4. 启动
+docker compose -p mini-spread-nginx up -d
+```
+
+前置：各服务机与 admin-web 机已部署完成（本机最后部署，见 [docs/design.md](../../docs/design.md) 部署顺序）。
+
+## 更新重启
+
+```bash
+cd /opt/mini-spread && git pull
+cd deploy/nginx
+docker compose -p mini-spread-nginx up -d    # conf/证书变更
+docker compose -p mini-spread-nginx restart  # 仅 .env IP 变更
+```
+
+## 日志/状态
+
+```bash
+docker compose -p mini-spread-nginx ps            # 容器状态
+docker compose -p mini-spread-nginx logs -f       # 访问/错误日志（跟随）
+docker logs mini-spread-nginx --tail 100          # 最近 100 行
+```

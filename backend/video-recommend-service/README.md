@@ -118,8 +118,49 @@ controller/RecommendController / service/RecommendServiceImpl
 | `RECOMMEND_RATE_LIMIT_USER_QPS` / `RECOMMEND_RATE_LIMIT_VISITOR_QPS` | 按身份限速阈值（每秒），`<= 0` 不限；prod 缺失则启动失败 |
 | `COS_CDN_DOMAIN` / `MYSQL_*` / `REDIS_*` | CDN 域名 / 共享 MySQL / 共享 Redis |
 
-## 运行
+## 部署
+
+### 本地部署（开发机直跑）
+
+前置：本地 MySQL 8 / Redis 7（dev profile 默认 localhost root/root 无密码）、已导入 [backend/data/schema.sql](../data/schema.sql)、已构建 minispread-common 进本地 Maven 仓库（见 [backend/minispread-common/README.md](../minispread-common/README.md)）；`CDN_AUTH_KEY` / `RECOMMEND_VALID_CATES` 需先在 shell 中导出。
 
 ```bash
-SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run   # 本地直跑，端口 8083
+cd backend/video-recommend-service
+SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run   # 端口 8083
+```
+
+### CVM 部署（独立一台 CVM，prod）
+
+```bash
+# 1. 新机装 Docker + 安全组（22 仅运维 IP；8083 仅 nginx 机内网 IP）
+# 2. clone 仓库
+git clone <仓库地址> /opt/mini-spread
+# 3. 准备公共 jar（二选一）
+#    a. 本机构建: cd /opt/mini-spread && bash scripts/sync-common.sh
+#    b. 开发机 scp: scp backend/video-recommend-service/lib/minispread-common-* \
+#                  <本机>:/opt/mini-spread/backend/video-recommend-service/lib/
+# 4. 填 .env（MYSQL_HOST = MySQL 机内网 IP；REDIS_HOST = Redis 机内网 IP；
+#    USER_AUTH_SECRET 与 user 机、CDN_AUTH_KEY 与 admin 机一致）
+cd /opt/mini-spread/backend/video-recommend-service
+cp .env.example .env && vi .env
+# 5. 启动
+docker compose -p mini-spread-recommend up -d --build
+```
+
+### 更新重启
+
+```bash
+cd /opt/mini-spread && git pull                      # 拉代码
+bash scripts/sync-common.sh                          # 公共 jar 有变更时
+cd backend/video-recommend-service
+docker compose -p mini-spread-recommend up -d --build
+docker compose -p mini-spread-recommend restart      # 仅重启（不动镜像）
+```
+
+### 日志/状态
+
+```bash
+docker compose -p mini-spread-recommend ps           # 容器状态
+docker compose -p mini-spread-recommend logs -f      # 跟随日志
+docker logs mini-spread-recommend --tail 100         # 最近 100 行
 ```

@@ -15,6 +15,8 @@
 # 本地开发（Homebrew MySQL: root/root）
 mysql -h127.0.0.1 -uroot -proot < backend/data/schema.sql
 
-# CVM 生产（建库建账号后）
+# CVM 生产（MySQL 机上执行，建库建账号后）
 mysql -umini_spread -p mini_spread < backend/data/schema.sql
 ```
+
+MySQL 机初始化（装 MySQL、建库建账号、放行 3306）见 [docs/design.md](../../docs/design.md) 部署章节。

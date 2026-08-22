@@ -12,12 +12,27 @@
 
 ## 构建与分发
 
+公共 jar 不进 git（`backend/*/lib/` 已 gitignore），每处使用前先构建。
+
+### 本地构建（开发机）
+
 ```bash
 bash scripts/sync-common.sh
 ```
 
-- `mvn install` 进本地仓库（本机直跑 `spring-boot:run` 解析依赖用）
-- jar + pom 拷入 5 个服务 `lib/` 目录（Docker 构建阶段 `install:install-file` 用，`lib/` 已 gitignore）
-- 宿主机无 Maven（如生产 CVM）时脚本自动用一次性 maven 容器构建
+- `mvn install` 进本地 Maven 仓库（开发机直跑 `spring-boot:run` 解析依赖）
+- jar + pom 拷入 5 个服务 `lib/`（Docker 构建阶段 `install:install-file` 用）
+- 宿主机无 Maven 时脚本自动用一次性 maven 容器构建
 
-**变更后**：先跑 sync-common.sh，再重建受影响服务的镜像。本地直跑需重新 install。
+### 各服务 CVM 上分发（二选一）
+
+```bash
+# a. CVM 上自己构建（脚本自动用 maven 容器，CVM 只需 Docker）
+cd /opt/mini-spread && bash scripts/sync-common.sh
+
+# b. 开发机构建后 scp（以 user-service 为例，其余服务同理）
+scp backend/user-service/lib/minispread-common-* \
+    <user机>:/opt/mini-spread/backend/user-service/lib/
+```
+
+**变更后**：重新构建分发 → 重建受影响服务的镜像。后续建立中央 Maven 仓库后，删掉 lib/ 拷贝与各服务 Dockerfile 中 `install:install-file` 步骤即可。
