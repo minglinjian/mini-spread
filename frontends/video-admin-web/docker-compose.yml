@@ -1,5 +1,5 @@
 # ============================================================
-# 管理后台 — 独立部署单元（独立一台 CVM，node 构建 → nginx 托管）
+# 管理后台 — 独立部署单元（可同机共存或独占一台 CVM；node 构建 → nginx 托管）
 # 启动: docker compose -p mini-spread-admin-web up -d --build
 # 无环境变量需求，无需 .env
 # ============================================================
@@ -10,5 +10,5 @@ services:
       dockerfile: Dockerfile
     container_name: mini-spread-admin-web
     ports:
-      - "8086:80"   # 安全组仅放行 nginx 机内网 IP
+      - "8086:80"   # 多机形态安全组仅放行 nginx 机内网 IP；单机形态供本机 nginx 经 127.0.0.1 反代
     restart: unless-stopped

@@ -39,7 +39,7 @@ openssl req -x509 -newkey rsa:2048 \
   -days 3650 -nodes -subj "/CN=api.example.com"
 ```
 
-## 本地部署
+## 本地开发（可选）
 
 前置：本机已装 Docker（macOS Docker Desktop 需在设置中开启 host 网络）；各服务已在本机 mvn 直跑（localhost:8081~8084）。注意 `/admin/` 反代固定 8086，本地无 admin-web 容器时该路径不可用——管理后台本地开发直接用 `npm run dev`（5173），不经 nginx。
 
@@ -49,19 +49,30 @@ cp .env.example .env    # UPSTREAM_* 填 127.0.0.1
 docker compose -p mini-spread-nginx up -d
 ```
 
-## CVM 部署
+## Docker 部署（prod）
+
+**本单元永远最后部署**：它反代的 6 个上游单元必须先全部起来。整体部署顺序与前置环境见 [docs/design.md](../../docs/design.md) 第 2 章。
+
+单机部署与多机部署共用本节步骤，差异只在第 3 步 `UPSTREAM_*` 的填法。
 
 ```bash
 # 1. clone 仓库
 git clone <仓库地址> /opt/mini-spread && cd /opt/mini-spread/deploy/nginx
-# 2. 证书放入 ssl/（gitignore，不入库）
-# 3. 填 .env：域名 + 证书路径 + 各服务机内网 IP
+# 2. 证书放入 ssl/（gitignore，不入库；或用腾讯云 CDN 终止 HTTPS，见上方 SSL 节）
+# 3. 填 .env：域名 + 证书路径 + UPSTREAM_*（见下表）
 cp .env.example .env && vi .env
 # 4. 启动
 docker compose -p mini-spread-nginx up -d
 ```
 
-前置：各服务机与 admin-web 机已部署完成（本机最后部署，见 [docs/design.md](../../docs/design.md) 部署顺序）。
+第 3 步 `UPSTREAM_*` 填法：
+
+| 部署形态 | `UPSTREAM_*` 填什么 | 为什么 |
+|---|---|---|
+| 单机（7 单元同机） | 全部填 `127.0.0.1` | 本容器用 host 网络，回环即宿主机，各服务端口已发布到宿主机 |
+| 多机（一单元一台） | 各服务机内网 IP | 跨机走 VPC 内网 |
+
+注意与服务单元相反：服务容器跑 bridge 网络，其 `MYSQL_HOST` 单机时必须填**本机内网 IP** 而非 127.0.0.1。
 
 ## 更新重启
 

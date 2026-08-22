@@ -1,6 +1,13 @@
-# mini-spread — 总体设计
+# mini-spread — 总体设计与部署
 
-类抖音短视频流的微信小程序 + PC Web 视频管理后台学习项目。本文档只放**整体设计**（服务拆分、服务间协调、数据流、部署拓扑）；各项目设计见其 README（文末索引）。
+短视频信息流应用：C 端为微信小程序（全屏滑动 feed），B 端为 PC Web 视频管理后台。
+
+本文档是**唯一整体入口**，分两部分：
+
+- **总体设计**（服务拆分、服务间协调、核心数据流）—— 见下方「项目概述」～「服务间协调」
+- **部署手册**（环境准备 → 单机部署 → 多机部署）—— 见 [1. 环境准备](#1-环境准备) 与 [2. 部署](#2-部署)
+
+各项目的接口、实现与配置细节见其 README（[文末索引](#各项目文档索引)）。
 
 ## 项目概述
 
@@ -16,12 +23,12 @@
 | 小程序前端 | 微信小程序原生 |
 | 管理后台前端 | React 19 + TypeScript + Vite 8 + Ant Design 6 |
 | 后端 | Spring Boot 2.7.18（Java 8，`javax.*`）+ MyBatis-Plus，5 个独立应用 |
-| 存储 | 共享 MySQL 8（各管各表）+ 共享 Redis 7（约定 key 协调），各独立一台 CVM |
+| 存储 | 共享 MySQL 8（各管各表）+ 共享 Redis 7（约定 key 协调），生产裸装 |
 | 文件 | 腾讯云 COS（私有 Bucket + CDN 回源鉴权）+ 下发 URL TypeD 鉴权签名 |
 | 上传 | 预签名 URL 前端直传（视频数据不经过 CVM） |
 | 定时任务 | Spring `@Scheduled`（job-service） |
 | 认证 | JWT（jjwt 0.12）：管理端 `/api/admin/**` 拦截器校验；小程序 user-service 签发、recommend 验签、log-service 仅解析 |
-| 容器化 | Docker Compose，7 个独立部署单元（5 服务 + admin-web + Nginx）分属 7 台 CVM |
+| 容器化 | Docker Compose，7 个独立部署单元（5 服务 + admin-web + Nginx），可全部落在 1 台机器或分散到 9 台 |
 
 ## 服务拆分
 
@@ -37,25 +44,28 @@
                    └──────────────────┘
                            │
                    ┌───────┴──────────────────────────────────────┐
-                   │  入口机 CVM — Nginx :80/:443（唯一对外）        │
+                   │  Nginx :80/:443（唯一对外入口）                 │
                    │  api.example.com                              │
-                   │  /api/user/*  → user 机:8081                  │
-                   │  /api/admin/* → admin 机:8082                 │
-                   │  /api/video/* → recommend 机:8083             │
-                   │  /api/log/*   → log 机:8084                   │
-                   │  /admin/      → admin-web 机:8086             │
+                   │  /api/user/*  → user:8081                     │
+                   │  /api/admin/* → admin:8082                    │
+                   │  /api/video/* → recommend:8083                │
+                   │  /api/log/*   → log:8084                      │
+                   │  /admin/      → admin-web:8086                │
                    └───────┬──────────────────────────────────────┘
-                           │ 内网（同地域同 VPC，安全组控制）
+                           │
         ┌──────────┬───────┼───────────┬──────────────┐
         ▼          ▼       ▼           ▼              ▼
-   user 机      admin 机  recommend 机  log 机       job 机
-   :8081        :8082     :8083        :8084        (无端口，@Scheduled)
-              ▼          ▼           ▼              ▼
-        ┌─────────────┐   ┌──────────┐        ┌─────────────┐
-        │ MySQL 机    │   │ Redis 机 │        │ admin-web 机 │
-        │ :3306 裸装   │   │ :6379 裸装│        │ :8086       │
-        └─────────────┘   └──────────┘        └─────────────┘
+   user-service  admin  recommend    log-service   job-service
+     :8081       :8082    :8083        :8084     (无端口，@Scheduled)
+        └──────────┴───────┼───────────┴──────────────┘
+                           │ 共享存储（唯一协调通道）
+                   ┌───────┴────────┐
+                   │ MySQL   Redis  │
+                   │ :3306   :6379  │
+                   └────────────────┘
 ```
+
+上图是**逻辑拓扑**，与机器台数无关：7 个部署单元可以全落在 1 台机器（[2.1 单机部署](#21-单机部署1-台机器)），也可以一单元一台分散到 9 台（[2.2 CVM 部署](#22-cvm-部署9-台机器)）。单元是否同机只影响 `.env` 里的 IP 填法，代码与配置结构完全不变。
 
 ### 各服务职责
 
@@ -66,8 +76,6 @@
 | 视频推荐服务 | 8083 | 推荐 feed（召回只读 Redis + 特征过滤 + MySQL 补全）、曝光/下发去重、CDN 签名下发 | —（只读 t_video_info/t_video_stat） | [backend/video-recommend-service/README.md](../backend/video-recommend-service/README.md) |
 | 日志服务 | 8084 | 行为/分享/点击日志落库，曝光 ZSet 实时写入 | `t_login_log` `t_video_action_log` `t_share_log` `t_share_click_log` | [backend/log-service/README.md](../backend/log-service/README.md) |
 | 定时任务服务 | 8085 | 无 HTTP：定时聚合计数 + 重建热门/特征缓存 | `t_video_stat` | [backend/job-service/README.md](../backend/job-service/README.md) |
-
-> **部署方式**：7 个部署单元（5 服务 + admin-web + Nginx）以独立 compose 项目分别跑在 7 台 CVM（同地域同 VPC，内网互通），MySQL/Redis 各独立一台 CVM 裸装。Nginx 入口机 host 网络监听 80/443 唯一对外，反代目标为各服务机内网 IP（`.env` 的 `UPSTREAM_*` 注入）。单元是否独立只看 IP 配置：同机填 127.0.0.1，异机填内网 IP，代码与配置结构不变。
 
 ## 服务间协调（共享 MySQL + Redis 约定 key）
 
@@ -81,7 +89,7 @@
 | `user:history:{uid}` / `visitor:history:{vid}` | recommend | recommend | 下发去重 ZSet（容量 200，TTL 30 分钟） |
 
 - 有 userId 用 `user:` key，否则用 `visitor:` key；同一事件只写一个 key。
-- 共享表归属见上表「拥有数据表」列；DDL 唯一来源为 `backend/data/schema.sql`。
+- 共享表归属见上表「拥有数据表」列；DDL 唯一来源为 [backend/data/schema.sql](../backend/data/schema.sql)。
 - 认证链：user-service 签发 JWT（`USER_AUTH_SECRET`）→ recommend 验签（同密钥）→ log-service 不验签仅解析 payload；管理端另用 `ADMIN_AUTH_SECRET`。
 
 ### 两条核心数据流
@@ -90,82 +98,99 @@
 
 **B 端**：JWT 登录 → `prepare-upload` 拿 COS 预签名 PUT URL（10 分钟有效）→ 浏览器直传 COS → `save` 写 `t_video_info`（status=0 未上架，人工审核后手动发布）。
 
-## 部署
+---
 
-### 机器清单（IP 为示例，按实际分配填写）
+# 1. 环境准备
 
-| 机器 | 部署内容 | compose 项目名 | 端口 |
+部署前必须先备好的东西。**单机与多机共用本章**，差异只在机器台数与安全组：
+
+| 小节 | 内容 | 单机形态 | 多机形态 |
 |---|---|---|---|
-| 入口机 | Nginx（唯一对外） | `mini-spread-nginx` | 80/443（host 网络） |
-| admin-web 机 | 管理后台静态站 | `mini-spread-admin-web` | 8086 |
-| user 机 | user-service | `mini-spread-user` | 8081 |
-| admin 机 | video-admin-service | `mini-spread-admin` | 8082 |
-| recommend 机 | video-recommend-service | `mini-spread-recommend` | 8083 |
-| log 机 | log-service | `mini-spread-log` | 8084 |
-| job 机 | job-service | `mini-spread-job` | 无（不发布） |
-| MySQL 机 | MySQL 8 裸装 | — | 3306 |
-| Redis 机 | Redis 7 裸装 | — | 6379 |
+| [1.1](#11-机器规划) | 机器规划 | 1 台 | 9 台 |
+| [1.2](#12-安全组) | 安全组 | 只需 22 + 80/443 | 逐台按内网 IP 放行 |
+| [1.3](#13-docker) | Docker | 装 1 台 | 装 7 台（跑容器的机器） |
+| [1.4](#14-mysql-8) | MySQL 8 | 与服务同机裸装 | 独立 1 台裸装 |
+| [1.5](#15-redis-7) | Redis 7 | 与服务同机裸装 | 独立 1 台裸装 |
+| [1.6](#16-腾讯云-cos--cdn) | 腾讯云 COS + CDN | 相同 | 相同 |
+| [1.7](#17-域名与-ssl-证书) | 域名与 SSL 证书 | 相同 | 相同 |
 
-- 所有机器**同地域同 VPC**（内网互通）。服务端口绑 0.0.0.0，访问控制全靠安全组。
-- 内网 IP 示例约定（文档统一引用）：入口机 10.0.0.10，user 10.0.0.11，admin 10.0.0.12，recommend 10.0.0.13，log 10.0.0.14，job 10.0.0.15，admin-web 10.0.0.16，MySQL 10.0.0.21，Redis 10.0.0.22。
+系统统一 **Ubuntu 22.04**。
 
-### 安全组配置清单（入站）
+## 1.1 机器规划
+
+### 单机形态（1 台）
+
+7 个 compose 单元 + MySQL + Redis 全部落在同一台 CVM。
+
+```
+┌─ 一台 CVM（如 10.0.0.10）───────────────────────────────┐
+│  Nginx（host 网络）:80/:443  ← 唯一对外                  │
+│    └─ 反代 127.0.0.1:8081/8082/8083/8084/8086          │
+│                                                         │
+│  user:8081   admin:8082   recommend:8083   log:8084     │
+│  job（无端口）              admin-web:8086               │
+│    └─ 容器经【本机内网 IP】访问 ↓（不能填 127.0.0.1）      │
+│                                                         │
+│  MySQL:3306（裸装）        Redis:6379（裸装）            │
+└─────────────────────────────────────────────────────────┘
+```
+
+> **关键坑**：服务容器跑在 bridge 网络，容器内的 `127.0.0.1` 指向容器自己，够不到宿主机。所以 `.env` 的 `MYSQL_HOST` / `REDIS_HOST` 必须填**本机内网 IP**（如 10.0.0.10），不能填 127.0.0.1。Nginx 是 host 网络，其 `UPSTREAM_*` 反而**要填 127.0.0.1**。
+
+### 多机形态（9 台）
+
+一个部署单元一台机器，全部**同地域同 VPC**（内网互通）。IP 为示例，按实际分配填写，全文档统一引用这套约定：
+
+| 机器 | 部署内容 | compose 项目名 | 端口 | 内网 IP 示例 |
+|---|---|---|---|---|
+| 入口机 | Nginx（唯一对外） | `mini-spread-nginx` | 80/443（host 网络） | 10.0.0.10 |
+| user 机 | user-service | `mini-spread-user` | 8081 | 10.0.0.11 |
+| admin 机 | video-admin-service | `mini-spread-admin` | 8082 | 10.0.0.12 |
+| recommend 机 | video-recommend-service | `mini-spread-recommend` | 8083 | 10.0.0.13 |
+| log 机 | log-service | `mini-spread-log` | 8084 | 10.0.0.14 |
+| job 机 | job-service | `mini-spread-job` | 无（不发布） | 10.0.0.15 |
+| admin-web 机 | 管理后台静态站 | `mini-spread-admin-web` | 8086 | 10.0.0.16 |
+| MySQL 机 | MySQL 8 裸装 | — | 3306 | 10.0.0.21 |
+| Redis 机 | Redis 7 裸装 | — | 6379 | 10.0.0.22 |
+
+服务端口绑 0.0.0.0，访问控制全靠安全组（见 1.2）。
+
+## 1.2 安全组
+
+腾讯云控制台配置，**默认拒绝**。出站规则所有机器默认全放通，不用配。
+
+**单机形态**：只需两条 —— 22（仅运维出口 IP/32）+ 80/443（0.0.0.0/0）。7 个单元之间、以及到 MySQL/Redis 的访问都是本机内部流量，不经过安全组。
+
+**多机形态**：逐台配置入站规则。
 
 | 机器 | 放行端口 | 来源 | 说明 |
 |---|---|---|---|
-| 入口机 | 80/443 | 0.0.0.0/0 | 唯一对外入口（保持现状） |
+| 入口机 | 80/443 | 0.0.0.0/0 | 唯一对外入口 |
 | user 机 | 8081 | 入口机内网 IP | nginx 反代 |
 | admin 机 | 8082 | 入口机内网 IP | nginx 反代 |
 | recommend 机 | 8083 | 入口机内网 IP | nginx 反代 |
 | log 机 | 8084 | 入口机内网 IP | nginx 反代 |
 | admin-web 机 | 8086 | 入口机内网 IP | nginx 反代 |
+| job 机 | —— | —— | 无 HTTP 端口，除 22 外不放行任何端口 |
 | MySQL 机 | 3306 | 5 台服务机内网 IP | 数据访问链：服务机 → MySQL（nginx 不访问） |
 | Redis 机 | 6379 | 5 台服务机内网 IP | 数据访问链：服务机 → Redis（nginx 不访问） |
 
-- 每台机器另放行 22（仅运维出口 IP/32；家宽 IP 会变，被锁时用 VNC 控制台改规则）；job 机除 22 外无任何端口。
-- 出站规则所有机器默认全放通，不用配。
-- 严禁 `0.0.0.0/0` 放行除 80/443 外的端口（2026-08-15 MySQL 公网暴露事件教训）；来源一律填内网 IP/32，跨机互访走 VPC 内网、不经过公网。
+- 每台机器另放行 22（仅运维出口 IP/32）；家宽 IP 会变，被锁时用 VNC 控制台改规则。
+- **严禁 `0.0.0.0/0` 放行除 80/443 外的任何端口**（2026-08-15 MySQL 公网暴露事件教训）；来源一律填内网 IP/32，跨机互访走 VPC 内网、不经过公网。
+- 公网管理数据库走 SSH 隧道，不要为此开 3306。
 
-### 部署顺序
+## 1.3 Docker
 
-```
-⓪ 公共 jar      开发机 bash scripts/sync-common.sh 一次 → scp 到各服务机；
-               或各服务机 clone 后自行构建（二选一，见 backend/minispread-common/README.md）
-               必须在服务机 docker compose build 之前完成（lib/ 不进 git）
-① MySQL 机      装 MySQL 8、建库建账号、导 schema.sql（步骤见下）
-② Redis 机      装 Redis 7、设密码（步骤见下）
-③ 5 台服务机     各自：装 Docker → 安全组 → clone 仓库 → 单元目录 .env
-               → docker compose up -d --build（公共 jar 已由 ⓪ 准备）
-               （服务间无调用，5 台顺序任意；步骤见各服务 README「CVM 部署」）
-④ admin-web 机  装 Docker → 安全组 → clone 仓库 → compose up -d --build
-               （见 frontends/video-admin-web/README.md）
-⑤ 入口机（最后） 装 Docker → 安全组 → clone 仓库 → ssl 证书 → .env 填各机内网 IP
-               → compose up -d（见 deploy/nginx/README.md）
-⑥ 验证          curl 健康检查（见下）
-```
-
-### 单机测试（可选前置：先在现有这一台 CVM 上把 7 个单元全部跑通）
-
-拆机前可先在一台 CVM 上验证，流程与多机一致，只有 IP 填法不同：
-
-1. 安全组**不用动**（22 运维 IP + 80/443 现状即可）：所有访问都是本机内部流量，不经过安全组
-2. clone 仓库 → `bash scripts/sync-common.sh`（一次生成 5 个服务的 lib/）
-3. 各服务单元 `.env`：`MYSQL_HOST` / `REDIS_HOST` 填**本机内网 IP**（容器内的 127.0.0.1 是容器自己，够不到宿主机）
-4. 入口机 nginx `.env`：`UPSTREAM_*` 填 **127.0.0.1**（同机回环）
-5. 按 ③④⑤ 顺序启动各单元（同机执行）
-6. 验证通过后，新购 8 台 CVM，按多机流程拆走
-
-### 1. 服务机/入口机初始化（③④⑤ 共有的第一步）
+所有跑容器的机器都要装（单机 1 台；多机 7 台：5 服务机 + admin-web 机 + 入口机）。**JDK / Maven / Node 都不需要**，全部在容器内构建。
 
 ```bash
-# 系统：Ubuntu 22.04；仅需安装 Docker（JDK/Maven/Node 都不需要，容器内构建）
 apt install -y docker.io docker-compose-v2
 systemctl enable --now docker
 ```
 
-安全组在腾讯云控制台配置（默认拒绝），入站规则按「机器清单」逐台设置；运维出口 IP 会变，被锁时用 VNC 控制台改规则。
+## 1.4 MySQL 8
 
-### 2. MySQL 机（裸装）
+单机形态装在同一台机器上；多机形态独立一台。
 
 ```bash
 apt install -y mysql-server
@@ -179,16 +204,20 @@ GRANT ALL ON mini_spread.* TO 'mini_spread'@'%';
 FLUSH PRIVILEGES;
 SQL
 
-# 服务机容器经内网 IP 访问本机，Ubuntu 默认只监听 127.0.0.1，必须放开
-# （公网防护依赖安全组默认拒绝，bind-address 只决定监听范围）
+# 服务容器经内网 IP 访问，Ubuntu 默认只监听 127.0.0.1，必须放开
+# （单机形态同样要放开：容器内 127.0.0.1 够不到宿主机）
+# 公网防护依赖安全组默认拒绝，bind-address 只决定监听范围
 sed -i 's/^bind-address.*/bind-address = 0.0.0.0/' /etc/mysql/mysql.conf.d/mysqld.cnf
 systemctl restart mysql
+```
 
-# 导入表结构（schema.sql 见 backend/data/README.md）
+导入表结构（clone 仓库后执行，DDL 说明见 [backend/data/README.md](../backend/data/README.md)）：
+
+```bash
 mysql -umini_spread -p mini_spread < backend/data/schema.sql
 ```
 
-### 3. Redis 机（裸装）
+## 1.5 Redis 7
 
 ```bash
 # Ubuntu 22.04 官方源只有 Redis 6.x，项目要求 7.x，用 Redis 官方 PPA
@@ -201,16 +230,187 @@ sed -i 's/^bind 127.0.0.1.*/bind 0.0.0.0/' /etc/redis/redis.conf
 systemctl enable --now redis-server
 ```
 
-### 4. 各服务机 .env
+## 1.6 腾讯云 COS + CDN
 
-每台服务机 clone 仓库后在单元目录 `cp .env.example .env` 并填值：
+1. 创建 COS Bucket，权限选**私有读写**
+2. 配置 CDN 加速域名，开启**回源鉴权**（CDN 授权访问私有 Bucket）
+3. CAM 访问管理获取 SecretId / SecretKey
+4. CDN 控制台开启 **URL 鉴权（类型 D）**：主密钥即后续 `.env` 的 `CDN_AUTH_KEY`，时间戳格式选**十进制**，有效时长 ≥ 600 秒
+5. 记下 `COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_REGION` / `COS_BUCKET` / `COS_CDN_DOMAIN` / `CDN_AUTH_KEY`，第 2 章填 `.env` 时要用
 
-- `MYSQL_HOST` = MySQL 机内网 IP（10.0.0.21）、`REDIS_HOST` = Redis 机内网 IP（10.0.0.22）
-- 跨机共享密钥必须一致（值取随机）：`USER_AUTH_SECRET`（user 机 + recommend 机两处）、`CDN_AUTH_KEY`（admin 机 + recommend 机两处）
+访问链路：上传 = 预签名 PUT URL 前端直传（SecretKey 不出 CVM）；播放 = CDN URL 带 TypeD 签名 → CDN 校验 sign/t → 回源鉴权从 COS 拉取。
 
-### 5. 入口机 Nginx 反代（各服务部署好之后）
+## 1.7 域名与 SSL 证书
 
-入口机 [deploy/nginx/.env](../deploy/nginx/.env.example) 的 `UPSTREAM_*` 填各机内网 IP（改 IP 只改 `.env` 再重启容器，conf 不动）：
+- 域名需**已备案**，DNS A 记录指向入口机公网 IP（单机形态即那台唯一的机器）
+- **证书推荐方案**：腾讯云 CDN 控制台申请免费证书，CDN 节点做 HTTPS 终止，源站 Nginx 只监听 80（去除 [deploy/nginx/nginx.conf](../deploy/nginx/nginx.conf) 中的 HTTPS server block）
+- 自持证书方案：证书 `域名.pem` + 私钥 `域名.key` 放入入口机 `deploy/nginx/ssl/`（已 gitignore，**切勿提交**），并让 `.env` 的 `NGINX_SSL_CERT` / `NGINX_SSL_CERT_KEY` 路径匹配
+- 本地自签证书生成命令见 [deploy/nginx/README.md](../deploy/nginx/README.md) 的「SSL」节
+
+---
+
+# 2. 部署
+
+单机与多机**共用同一批 compose 单元、同一批 README 步骤**，唯一差异是 `.env` 里的 IP 填法：
+
+| | 2.1 单机部署 | 2.2 CVM 部署 |
+|---|---|---|
+| 机器数 | 1 台 | 9 台 |
+| 用途 | 上线前低成本验证 / 小流量起步 | 生产目标形态 |
+| 公共包准备 | 本机 `sync-common.sh` 跑一次 | 各机自建，或开发机构建后 scp |
+| 服务 `.env` 的 `MYSQL_HOST`/`REDIS_HOST` | **本机内网 IP** | MySQL 机 / Redis 机内网 IP |
+| Nginx `.env` 的 `UPSTREAM_*` | **127.0.0.1** | 各服务机内网 IP |
+| 安全组 | 22 + 80/443 | 逐台按内网 IP 放行 |
+
+两种形态的部署顺序一致：**公共包 → 各服务 → Nginx（最后）→ 验证**。Nginx 放最后是因为它反代的上游必须先在。5 个服务之间无调用，彼此顺序任意。
+
+## 2.1 单机部署（1 台机器）
+
+前置：已完成 [1.3 Docker](#13-docker)、[1.4 MySQL 8](#14-mysql-8)、[1.5 Redis 7](#15-redis-7)、[1.6 COS + CDN](#16-腾讯云-cos--cdn)、[1.7 域名与证书](#17-域名与-ssl-证书)（全部装在这一台），安全组已放行 22 + 80/443。
+
+先 clone 仓库（后续所有步骤都在这个目录下）：
+
+```bash
+git clone <仓库地址> /opt/mini-spread
+```
+
+### 2.1.1 公共包 minispread-common
+
+5 个 Java 服务共享 `minispread-common`（CdnUrlSigner / RedisConfig / 统一 logback），jar **不进 git**（`backend/*/lib/` 已 gitignore），因此每台跑服务的机器在 `docker compose build` **之前**必须先备好。
+
+```bash
+cd /opt/mini-spread && bash scripts/sync-common.sh
+```
+
+一次生成 5 个服务的 `lib/`。宿主机无 Maven 时脚本自动用一次性 maven 容器构建，所以这台机器只需要 Docker。细节见 [backend/minispread-common/README.md](../backend/minispread-common/README.md)。
+
+### 2.1.2 各服务部署
+
+6 个单元（5 个后端服务 + admin-web）逐个起。每个单元的完整命令见其 README 的「**Docker 部署（prod）**」节（下表「部署步骤」列直达），本节只列清单与本形态特有的 `.env` 填法。
+
+| # | 部署单元 | 目录 | compose 项目名 | 端口 | 本形态 `.env` 关键项 | 部署步骤 |
+|---|---|---|---|---|---|---|
+| 1 | user-service | `backend/user-service` | `mini-spread-user` | 8081 | `MYSQL_HOST`=本机内网 IP；`WECHAT_APPID`/`WECHAT_SECRET`；`USER_AUTH_SECRET` | [user-service README](../backend/user-service/README.md#docker-部署prod) |
+| 2 | video-admin-service | `backend/video-admin-service` | `mini-spread-admin` | 8082 | `MYSQL_HOST`=本机内网 IP；`COS_*`（见 1.6）；`CDN_AUTH_KEY`；`ADMIN_USERNAME`/`ADMIN_PASSWORD`/`ADMIN_AUTH_SECRET` | [video-admin-service README](../backend/video-admin-service/README.md#docker-部署prod) |
+| 3 | video-recommend-service | `backend/video-recommend-service` | `mini-spread-recommend` | 8083 | `MYSQL_HOST`/`REDIS_HOST`=本机内网 IP；`USER_AUTH_SECRET`；`CDN_AUTH_KEY`；`RECOMMEND_VALID_CATES`；`RECOMMEND_RATE_LIMIT_*` | [video-recommend-service README](../backend/video-recommend-service/README.md#docker-部署prod) |
+| 4 | log-service | `backend/log-service` | `mini-spread-log` | 8084 | `MYSQL_HOST`/`REDIS_HOST`=本机内网 IP | [log-service README](../backend/log-service/README.md#docker-部署prod) |
+| 5 | job-service | `backend/job-service` | `mini-spread-job` | 无（不发布） | `MYSQL_HOST`/`REDIS_HOST`=本机内网 IP | [job-service README](../backend/job-service/README.md#docker-部署prod) |
+| 6 | admin-web | `frontends/video-admin-web` | `mini-spread-admin-web` | 8086 | **无 `.env`**（容器内 node 构建 → nginx 托管） | [video-admin-web README](../frontends/video-admin-web/README.md#docker-部署prod) |
+
+单元通用流程（以 user-service 为例，其余同理，只换目录与项目名）：
+
+```bash
+cd /opt/mini-spread/backend/user-service
+cp .env.example .env && vi .env     # MYSQL_HOST 填本机内网 IP，不是 127.0.0.1
+docker compose -p mini-spread-user up -d --build
+```
+
+**跨单元共享密钥必须一致**（值取随机字符串，不一致的表现见括号）：
+
+| 变量 | 出现位置 | 不一致的表现 |
+|---|---|---|
+| `USER_AUTH_SECRET` | user-service + video-recommend-service | 小程序全量 401 |
+| `CDN_AUTH_KEY` | video-admin-service + video-recommend-service | 视频/封面播放 403（且空值直接启动失败） |
+
+### 2.1.3 Nginx 入口
+
+上面 6 个单元全部起来后再部署，它是唯一对外入口。完整说明见 [deploy/nginx/README.md](../deploy/nginx/README.md#docker-部署prod)。
+
+```bash
+cd /opt/mini-spread/deploy/nginx
+# 证书放入 ssl/（gitignore，不入库；或用 CDN 终止 HTTPS，见 1.7）
+cp .env.example .env && vi .env
+docker compose -p mini-spread-nginx up -d
+```
+
+本形态 `.env` 的 `UPSTREAM_*` **全部填 127.0.0.1**（Nginx 用 host 网络，回环即宿主机，各服务端口已发布到宿主机）：
+
+```env
+UPSTREAM_USER=127.0.0.1
+UPSTREAM_ADMIN=127.0.0.1
+UPSTREAM_RECOMMEND=127.0.0.1
+UPSTREAM_LOG=127.0.0.1
+UPSTREAM_ADMIN_WEB=127.0.0.1
+```
+
+改 IP 只改 `.env` 再重启容器，`nginx.conf` 模板不动（启动时 envsubst 替换）。
+
+### 2.1.4 验证
+
+见 [2.3 验证](#23-验证)（两种形态通用）。
+
+### 2.1.5 拆成多机
+
+单机跑通后要扩到 9 台：新购 8 台 CVM → 按 [1.1 多机形态](#多机形态9-台) 规划 IP → 配 [1.2 安全组](#12-安全组)多机规则 → 按 [2.2](#22-cvm-部署9-台机器) 逐台部署 → 最后改入口机 `.env` 的 `UPSTREAM_*` 为各机内网 IP。**代码与 compose 文件不需要任何改动。**
+
+## 2.2 CVM 部署（9 台机器）
+
+前置：9 台机器按 [1.1 多机形态](#多机形态9-台) 规划完毕、[1.2 安全组](#12-安全组) 逐台配好、7 台跑容器的机器装好 [Docker](#13-docker)、MySQL 机与 Redis 机分别完成 [1.4](#14-mysql-8) / [1.5](#15-redis-7)、[COS+CDN](#16-腾讯云-cos--cdn) 与 [域名证书](#17-域名与-ssl-证书) 已就绪。
+
+每台跑容器的机器都要先 clone 仓库：
+
+```bash
+git clone <仓库地址> /opt/mini-spread
+```
+
+### 2.2.1 公共包 minispread-common
+
+jar 不进 git，**5 台服务机各自都要有**，且必须在该机 `docker compose build` 之前完成。二选一（细节见 [backend/minispread-common/README.md](../backend/minispread-common/README.md)）：
+
+```bash
+# a. 各服务机自己构建（脚本自动用 maven 容器，机器只需 Docker）
+cd /opt/mini-spread && bash scripts/sync-common.sh
+
+# b. 开发机构建一次后 scp 到各服务机（开发机需先跑过 sync-common.sh 才有 lib/）
+scp backend/user-service/lib/minispread-common-* <user机>:/opt/mini-spread/backend/user-service/lib/
+scp backend/video-admin-service/lib/minispread-common-* <admin机>:/opt/mini-spread/backend/video-admin-service/lib/
+scp backend/video-recommend-service/lib/minispread-common-* <recommend机>:/opt/mini-spread/backend/video-recommend-service/lib/
+scp backend/log-service/lib/minispread-common-* <log机>:/opt/mini-spread/backend/log-service/lib/
+scp backend/job-service/lib/minispread-common-* <job机>:/opt/mini-spread/backend/job-service/lib/
+```
+
+admin-web 机不涉及公共包（纯前端单元）。
+
+### 2.2.2 各服务部署
+
+6 台机器各起一个单元，**彼此无依赖，顺序任意**。每台的完整命令见其 README 的「**Docker 部署（prod）**」节（下表「部署步骤」列直达）。
+
+| # | 机器 | 部署单元 | 目录 | compose 项目名 | 端口 | 本形态 `.env` 关键项 | 部署步骤 |
+|---|---|---|---|---|---|---|---|
+| 1 | user 机 10.0.0.11 | user-service | `backend/user-service` | `mini-spread-user` | 8081 | `MYSQL_HOST`=10.0.0.21；`WECHAT_APPID`/`WECHAT_SECRET`；`USER_AUTH_SECRET` | [user-service README](../backend/user-service/README.md#docker-部署prod) |
+| 2 | admin 机 10.0.0.12 | video-admin-service | `backend/video-admin-service` | `mini-spread-admin` | 8082 | `MYSQL_HOST`=10.0.0.21；`COS_*`（见 1.6）；`CDN_AUTH_KEY`；`ADMIN_*` | [video-admin-service README](../backend/video-admin-service/README.md#docker-部署prod) |
+| 3 | recommend 机 10.0.0.13 | video-recommend-service | `backend/video-recommend-service` | `mini-spread-recommend` | 8083 | `MYSQL_HOST`=10.0.0.21；`REDIS_HOST`=10.0.0.22；`USER_AUTH_SECRET`；`CDN_AUTH_KEY`；`RECOMMEND_VALID_CATES`；`RECOMMEND_RATE_LIMIT_*` | [video-recommend-service README](../backend/video-recommend-service/README.md#docker-部署prod) |
+| 4 | log 机 10.0.0.14 | log-service | `backend/log-service` | `mini-spread-log` | 8084 | `MYSQL_HOST`=10.0.0.21；`REDIS_HOST`=10.0.0.22 | [log-service README](../backend/log-service/README.md#docker-部署prod) |
+| 5 | job 机 10.0.0.15 | job-service | `backend/job-service` | `mini-spread-job` | 无（不发布） | `MYSQL_HOST`=10.0.0.21；`REDIS_HOST`=10.0.0.22 | [job-service README](../backend/job-service/README.md#docker-部署prod) |
+| 6 | admin-web 机 10.0.0.16 | admin-web | `frontends/video-admin-web` | `mini-spread-admin-web` | 8086 | **无 `.env`** | [video-admin-web README](../frontends/video-admin-web/README.md#docker-部署prod) |
+
+单元通用流程（以 user 机为例）：
+
+```bash
+cd /opt/mini-spread/backend/user-service
+cp .env.example .env && vi .env     # MYSQL_HOST = MySQL 机内网 IP
+docker compose -p mini-spread-user up -d --build
+```
+
+**跨机共享密钥必须一致**（两台机器的 `.env` 里填同一个值）：
+
+| 变量 | 出现位置 | 不一致的表现 |
+|---|---|---|
+| `USER_AUTH_SECRET` | user 机 + recommend 机 | 小程序全量 401 |
+| `CDN_AUTH_KEY` | admin 机 + recommend 机 | 视频/封面播放 403（且空值直接启动失败） |
+
+### 2.2.3 Nginx 入口机
+
+上面 6 台全部部署完成后，**最后**部署入口机。完整说明见 [deploy/nginx/README.md](../deploy/nginx/README.md#docker-部署prod)。
+
+```bash
+cd /opt/mini-spread/deploy/nginx
+# 证书放入 ssl/（gitignore，不入库；或用 CDN 终止 HTTPS，见 1.7）
+cp .env.example .env && vi .env
+docker compose -p mini-spread-nginx up -d
+```
+
+本形态 `.env` 的 `UPSTREAM_*` 填**各服务机内网 IP**：
 
 ```env
 UPSTREAM_USER=10.0.0.11        # user 机
@@ -220,48 +420,109 @@ UPSTREAM_LOG=10.0.0.14         # log 机
 UPSTREAM_ADMIN_WEB=10.0.0.16   # admin-web 机
 ```
 
-SSL 证书放入入口机 `deploy/nginx/ssl/`（真实证书 → 域名.pem，私钥 → 域名.key，gitignore 不入库），确保 `.env` 的 `NGINX_SSL_CERT` / `NGINX_SSL_CERT_KEY` 路径匹配。**推荐方案**：腾讯云 CDN 控制台申请免费证书，CDN 节点做 HTTPS 终止，源站 Nginx 只监听 80（去除 conf 中 HTTPS server block）。
+改 IP 只改 `.env` 再重启容器，`nginx.conf` 模板不动（启动时 envsubst 替换）。job 机不在反代范围内（无 HTTP 接口）。
 
-### 6. 验证
+### 2.2.4 验证
+
+见 [2.3 验证](#23-验证)（两种形态通用）。
+
+## 2.3 验证
+
+两种形态验证方式相同，都从公网域名走 Nginx 入口：
 
 ```bash
-# 健康检查（先拿 token: code 为空回落 visitor token）
-TOKEN=$(curl -s -X POST https://api.example.com/api/user/login -H 'Content-Type: application/json' -d '{}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
-curl -H "Authorization: Bearer $TOKEN" 'https://api.example.com/api/video/recommend?page=1&size=4'
-# 管理后台: https://api.example.com/admin/
+# 1. 拿 token（code 为空回落 visitor token）
+TOKEN=$(curl -s -X POST https://api.example.com/api/user/login \
+  -H 'Content-Type: application/json' -d '{}' \
+  | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+
+# 2. 推荐 feed（应返回 code=200 + 视频列表）
+curl -H "Authorization: Bearer $TOKEN" \
+  'https://api.example.com/api/video/recommend?page=1&size=4'
+
+# 3. 管理后台
+open https://api.example.com/admin/
 ```
 
-### 本地 vs CVM 生产
+排查顺序：先看单元自身容器状态与日志（`docker compose -p <项目名> ps` / `logs -f`），再看入口机 Nginx 日志确认反代是否打到了正确的上游。
 
-| 维度 | 本地开发 | CVM 生产 |
+**首次部署注意**：视频上传后 `status=0`（未上架），需在管理后台手动发布；`video:popular` 由 job-service 每 5 分钟重建，冷启动时推荐列表为空是正常的。
+
+## 2.4 更新发布
+
+单元级更新，改哪个单元只重启哪个：
+
+```bash
+cd /opt/mini-spread && git pull                        # 1. 拉代码
+bash scripts/sync-common.sh                            # 2. 仅公共模块变更时（幂等；lib/ 不进 git，不随 pull 更新）
+cd backend/user-service                                # 3. 进对应单元目录
+docker compose -p mini-spread-user up -d --build       # 代码/依赖变更：重建镜像并重启
+docker compose -p mini-spread-user restart             # 仅 .env 变更：重启即可
+```
+
+各单元的具体命令与日志查看见其 README 的「更新重启」「日志/状态」节。
+
+---
+
+## 附：本地开发环境
+
+日常开发不用 Docker：后端 mvn 直跑（dev profile），管理后台 `npm run dev`，小程序用微信开发者工具。完整命令见根 [CLAUDE.md](../CLAUDE.md)「常用命令」，各服务的直跑前置条件见其 README 的「本地开发（mvn 直跑）」节。
+
+| 维度 | 本地开发 | 生产（单机 / 多机） |
 |---|---|---|
-| 后端启动 | mvn 直跑（dev profile） | docker compose（prod profile，每单元一台 CVM） |
+| 后端启动 | mvn 直跑（dev profile） | docker compose（prod profile） |
 | Profile | `dev`：默认值齐全，开箱可启动 | `prod`：无默认值，全部强制环境变量 |
-| MySQL / Redis | 本机（Homebrew，localhost） | 各独立一台 CVM 裸装（apt，强密码） |
+| MySQL / Redis | 本机 Homebrew，localhost，root/root 无密码 | apt 裸装，强密码，仅内网 IP 可访 |
 | COS | 开发 Bucket | 生产 Bucket |
-| SSL | 自签名证书（`deploy/nginx/ssl/`，切勿提交） | 真实证书；推荐腾讯云 CDN 做 HTTPS 终止，源站 Nginx 只留 80 |
-| 管理后台 | `npm run dev`（5173，代理 localhost:8082） | 独立容器（node 构建 → nginx 托管），admin-web 机 8086 |
-| 端口 | 各端口直连宿主机（8081~8085） | 各机 808X 绑 0.0.0.0，安全组仅放行入口机内网 IP；仅入口机 80/443 对外 |
+| SSL | 自签名证书（`deploy/nginx/ssl/`，切勿提交） | 真实证书；推荐腾讯云 CDN 做 HTTPS 终止，源站只留 80 |
+| 管理后台 | `npm run dev`（5173，代理 localhost:8082） | 独立容器（node 构建 → nginx 托管），8086 |
+| 端口 | 各端口直连宿主机（8081~8085） | 各 808X 绑 0.0.0.0，安全组控制；仅 Nginx 80/443 对外 |
 | 域名 | hosts 指向 127.0.0.1 | 已备案域名，DNS 指向入口机公网 IP |
 | JDK / Maven | 宿主机需系统 Maven（直跑/公共模块构建用） | 仅存在于 Docker 构建镜像内，宿主机不需要 |
 
-日常命令（本地 mvn 直跑 / 各机 compose 命令 / admin-web / 小程序）见根 CLAUDE.md「常用命令」。
+## 附：TKE 集群部署评估（备查，未启用）
 
-### COS Bucket 准备
+> 状态：2026-08-22 评估结论备查。当前部署形态仍为第 2 章的 compose 单机/多机；启用本方案前需先补齐「前置改动」三件事。
 
-1. 创建 COS Bucket，**私有读写**权限
-2. 配置 CDN 加速域名，开启**回源鉴权**（CDN 授权访问私有 Bucket）
-3. 获取 SecretId/SecretKey（CAM 访问管理）
-4. 填入 admin 机 video-admin-service `.env` 的 `COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_CDN_DOMAIN`
-5. CDN 控制台开启 **URL 鉴权（类型D）**：主密钥与 `.env` 的 `CDN_AUTH_KEY` 一致，时间戳格式选**十进制**，有效时长 ≥ 600 秒
+### 结论
 
-访问链路：上传 = 预签名 PUT URL 前端直传（SecretKey 不出 CVM）；播放 = CDN URL 带 TypeD 签名 → CDN 校验 sign/t → 回源鉴权从 COS 拉取。
+4 个无状态服务 + admin-web 适合集群化；job-service 保持单实例。Dockerfile 可原样复用，改动集中在部署层（新增 K8s 清单 + 替换入口 Nginx）。
+
+### 组件映射
+
+| 组件 | 现状（compose） | TKE 集群 |
+|---|---|---|
+| user/admin/recommend/log-service | 各一台 CVM 的 compose 单元 | Deployment + Service + HPA，**镜像原样复用** |
+| job-service | 单实例、无端口 | Deployment **replicas: 1**（K8s 天然保证只有 1 个，不改代码），不建 Service/Ingress |
+| admin-web | compose 单元 | Deployment（Dockerfile 已是「node 构建 → nginx 托管」，照搬）+ Ingress `/admin/` |
+| 入口 Nginx | 唯一对外入口（host 网络） | **被替换**：TKE Ingress Controller + 腾讯云 CLB，5 条 path 规则与现有 [nginx.conf](../deploy/nginx/nginx.conf) 一一对应，证书挂 CLB |
+| MySQL / Redis | 裸装 CVM | 云数据库（TKE 同 VPC 直连） |
+| COS / CDN / 小程序 | — | 不动 |
+
+- **Dockerfile 一行不用改**：5 个服务的多阶段构建照旧，在开发机 `sync-common.sh` 生成 `lib/` 后构建镜像，推**腾讯云 CCR 私有镜像仓库**，集群拉取。「每台 CVM 各自构建」流程随之消失。
+- **`.env` 收敛为 ConfigMap + Secret**：跨机共享密钥（`USER_AUTH_SECRET` / `CDN_AUTH_KEY`）进 Secret，每服务配置进 ConfigMap。扩副本不再有「装 Docker → clone → 填 .env → 起 compose」流程。
+- K8s 清单放 `deploy/k8s/` 与 compose **并存**，compose 保留为单机回退形态。
+
+### 前置改动（启用前必须完成，均需确认后实施）
+
+1. **健康检查端点**：全库 5 个服务均无 actuator，K8s probe 无 HTTP 端点可探，TCP 探针会掩盖「JVM 活着但初始化失败」。需补轻量 `/health` 或引入 actuator（服务侧代码改动）。
+2. **job-service 更新策略**：RollingUpdate 的 Pod 重叠窗口会让两个 `@Scheduled` 实例同时跑，触发 [CountAggregateJob.java:107](../backend/job-service/src/main/java/com/minispread/job/schedule/CountAggregateJob.java#L107) 的「先 DEL 后 ZADD」竞态。Deployment 配 `strategy: Recreate`（一行 YAML，不改代码）。
+3. **网络模式选 VPC-CNI**：Global Router 下 Pod 用 overlay IP，每次调度变动、云数据库安全组无法按 IP 白名单；VPC-CNI 让 Pod 直拿 VPC 内网 IP，安全组按子网段放行，与现有「按内网 IP 管控」心智一致。**建集群时就要选，事后迁移很痛。**
+
+### 收益与代价
+
+- **收益**：HPA 弹性扩缩（对「多台 CVM」诉求的终极形态，从手工加机变成按 CPU/QPS 自动加 Pod）；滚动发布零停机；Pod 自动拉起；配置收敛进集群。
+- **代价**：新增 K8s 对象面（约 20+ 个 YAML）；CCR 仓库与推送流程；集群管理费 + 节点费（小集群起步，比 9 台小 CVM 未必便宜，弹性在）；团队需会 `kubectl`。
+
+### 迁移路径（可并行不踩坑）
+
+旧 CVM 架构继续跑 → TKE + 云数据库并行建好 → 逐个服务灰度（先 log-service 等低风险单元）→ 最后改 DNS 切流量到 CLB → 确认稳定后下线旧机。
 
 ## 边界与约束
 
 | 项 | 说明 |
 |---|---|
-| 服务独立 | 5 个服务无互调，各自启动不依赖其他服务；拆机后跨机协调仍只靠共享 MySQL/Redis |
+| 服务独立 | 5 个服务无互调，各自启动不依赖其他服务；跨机协调仍只靠共享 MySQL/Redis |
 | 共享数据库 | 同一 MySQL 各管各表；recommend 只读 t_video_info + t_video_stat |
 | 计数最终一致 | job-service 每 5 分钟聚合，有 5 分钟延迟 |
 | Redis 降级 | recommend 读取失败降级为空集（不阻塞推荐）；log-service 曝光写入失败仅告警 |
@@ -269,7 +530,7 @@ curl -H "Authorization: Bearer $TOKEN" 'https://api.example.com/api/video/recomm
 | 上报链路不设防 | `/api/log/**` 不验签不验过期，伪造上报（刷播放数/污染曝光 ZSet）属接受风险；防身份伪造只覆盖读取路径 |
 | COS 安全 | Bucket 私有读写，CDN 回源鉴权，下发 URL TypeD 签名（`CDN_AUTH_KEY` 空则 admin/recommend 启动失败） |
 | 文件限制 | 视频 ≤ 100MB、封面 ≤ 5MB（Nginx `client_max_body_size 100m`） |
-| 网络与安全组 | 同 VPC 内网互通；服务 808X 仅入口机内网 IP 可访、MySQL 3306 / Redis 6379 仅 5 台服务机可访、22 仅运维出口 IP；公网管理数据库走 SSH 隧道 |
+| 网络与安全组 | 同 VPC 内网互通；服务 808X 仅入口机可访、MySQL 3306 / Redis 6379 仅服务机可访、22 仅运维出口 IP；公网管理数据库走 SSH 隧道 |
 | 配置管理 | .env → Docker Compose env → Spring `${}`；敏感信息不入 git |
 | 统一响应 | `{code, data}` envelope，业务错误 HTTP 200 + 非 200 code；唯一例外：管理端登录失败 HTTP 401 |
 | 技术栈约束 | Java 8 + Spring Boot 2.7.18（`javax.*`，不可用 var/records/text blocks）；Redis 配置前缀必须 `spring.redis.*` |
@@ -278,7 +539,7 @@ curl -H "Authorization: Bearer $TOKEN" 'https://api.example.com/api/video/recomm
 
 | 项目 | 文档 |
 |---|---|
-| 整体设计 | 本文档 |
+| 整体设计与部署 | 本文档 |
 | user-service | [backend/user-service/README.md](../backend/user-service/README.md) |
 | video-admin-service | [backend/video-admin-service/README.md](../backend/video-admin-service/README.md) |
 | video-recommend-service | [backend/video-recommend-service/README.md](../backend/video-recommend-service/README.md) |

@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-mini-spread：短视频信息流学习项目。C 端为微信小程序（feed 流），B 端为 PC Web 视频管理后台。后端为 5 个独立 Spring Boot 微服务，**服务间没有任何 HTTP 调用**，全部通过共享 MySQL（各服务各管各表）+ 共享 Redis（约定 key）协调。视频/封面文件存腾讯云 COS（私有桶 + CDN 回源鉴权），客户端经预签名 URL 直传，文件永不经过 CVM；后端下发 CDN URL 带腾讯云 TypeD 鉴权签名（`CdnUrlSigner`，密钥 `CDN_AUTH_KEY`，空则 admin/recommend 启动失败）。生产部署为 9 台 CVM（同地域同 VPC 内网互通）：7 个 Docker Compose 部署单元（5 服务 + admin-web + Nginx）各占一台，MySQL/Redis 各独立一台裸装；Nginx 入口机为唯一对外入口，反代目标为各服务机内网 IP。
+mini-spread：面向生产上线的短视频信息流应用。C 端为微信小程序（feed 流），B 端为 PC Web 视频管理后台。后端为 5 个独立 Spring Boot 微服务，**服务间没有任何 HTTP 调用**，全部通过共享 MySQL（各服务各管各表）+ 共享 Redis（约定 key）协调。视频/封面文件存腾讯云 COS（私有桶 + CDN 回源鉴权），客户端经预签名 URL 直传，文件永不经过 CVM；后端下发 CDN URL 带腾讯云 TypeD 鉴权签名（`CdnUrlSigner`，密钥 `CDN_AUTH_KEY`，空则 admin/recommend 启动失败）。
+
+生产部署共 7 个 Docker Compose 部署单元（5 服务 + admin-web + Nginx），有两种形态，**代码与 compose 文件完全相同，差异只在 `.env` 的 IP 填法**：**单机**（7 单元 + MySQL/Redis 全落 1 台 CVM，服务 `.env` 的 `MYSQL_HOST`/`REDIS_HOST` 填本机内网 IP、Nginx `UPSTREAM_*` 填 127.0.0.1）与**多机**（一单元一台共 9 台，同地域同 VPC 内网互通，MySQL/Redis 各独立一台裸装）。两种形态下 Nginx 都是唯一对外入口。完整手册见 `docs/design.md` 第 1～2 章。
 
 ## 目录结构
 
@@ -15,10 +17,10 @@ mini-spread：短视频信息流学习项目。C 端为微信小程序（feed �
 | `frontends/wechat-app/` | 微信小程序（原生，无 npm 构建） |
 | `frontends/video-admin-web/` | 管理后台（React 19 + Vite 8 + TS + Ant Design 6） |
 | `deploy/nginx/` | Nginx 独立部署单元（host 网络，唯一对外入口，按 `/api/<域>/*` 前缀反代各服务机内网 IP） |
-| `backend/<service>/docker-compose.yml` + `.env.example` | 各服务独立部署单元（compose 项目名 `mini-spread-<域>`，独立一台 CVM，job-service 不发布端口） |
+| `backend/<service>/docker-compose.yml` + `.env.example` | 各服务独立部署单元（compose 项目名 `mini-spread-<域>`，可同机共存或各占一台 CVM，job-service 不发布端口） |
 | `backend/minispread-common/` | 公共模块：CdnUrlSigner / RedisConfig / 统一 logback-spring.xml（版本固定 1.0.0） |
 | `scripts/` | sync-common.sh（公共 jar 构建分发） |
-| `docs/design.md` | 总体设计（只放整体：服务拆分/服务间协调/部署拓扑）；各项目设计见各项目 README.md |
+| `docs/design.md` | 总体设计 + 部署手册（第 1 章环境准备、第 2 章单机/多机部署）；各项目设计见各项目 README.md |
 | `docs/superpowers/` | 过程性 spec/plan 归档 |
 
 ## 服务地图
@@ -31,8 +33,8 @@ mini-spread：短视频信息流学习项目。C 端为微信小程序（feed �
 | log-service | 8084 | 行为日志落库 + 曝光 ZSet 实时写入 |
 | job-service | 8085 | **无 HTTP 接口**（`web-application-type: none`），定时聚合计数 + 重建热门缓存 |
 
-- Nginx 路由：`/api/user/*`→user 机:8081、`/api/admin/*`→admin 机:8082、`/api/video/*`→recommend 机:8083、`/api/log/*`→log 机:8084、`/admin/`→admin-web 机:8086。反代目标为各机内网 IP，由入口机 `.env` 的 `UPSTREAM_*` 注入 nginx.conf 模板。
-- 端口：本地 mvn 直跑时各端口直连宿主机（8081~8085）；CVM 生产各服务端口绑 0.0.0.0（job-service 不发布），安全组仅放行入口机内网 IP，唯一对外入口是 host 网络的 Nginx 80/443。
+- Nginx 路由：`/api/user/*`→:8081、`/api/admin/*`→:8082、`/api/video/*`→:8083、`/api/log/*`→:8084、`/admin/`→:8086。反代目标由入口机 `.env` 的 `UPSTREAM_*` 注入 nginx.conf 模板（单机填 127.0.0.1，多机填各服务机内网 IP）。
+- 端口：本地 mvn 直跑时各端口直连宿主机（8081~8085）；生产各服务端口绑 0.0.0.0（job-service 不发布），多机形态安全组仅放行入口机内网 IP，唯一对外入口是 host 网络的 Nginx 80/443。
 
 ## 常用命令
 
@@ -50,29 +52,31 @@ SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run
 - dev profile 下仍无默认值的配置（默认空串），需在 shell 中先导出：`WECHAT_SECRET`（user-service 登录必需）、`COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_BUCKET` / `COS_CDN_DOMAIN`（video-admin-service 上传必需）、`CDN_AUTH_KEY`（admin/recommend 两服务启动必需，CDN TypeD 鉴权密钥，空 = 启动失败）、`RECOMMEND_VALID_CATES`（video-recommend-service 推荐必需，空 = 拦截全部返回空列表）。
 - 直跑时管理后台 `npm run dev` 的代理（→localhost:8082）正对应此模式。
 
-### 后端（CVM 部署，每单元独立一台机器）
+### 后端（Docker 部署，prod）
 
-部署顺序与机器清单见 design.md「部署」章节；各服务 README「CVM 部署」有分步命令。通用流程（以 user-service 为例）：
+**完整手册见 `docs/design.md`**：第 1 章环境准备（机器规划/安全组/Docker/MySQL/Redis/COS+CDN/域名证书），第 2 章部署（2.1 单机、2.2 多机，各含公共包 → 各服务 → Nginx → 验证）。各服务 README「Docker 部署（prod）」有本单元分步命令与 `.env` 单机/多机差异表。通用流程（以 user-service 为例）：
 
 ```bash
-# 1. 新机装 Docker（JDK/Maven/Node 都不需要，容器内构建）
+# 1. 装 Docker（JDK/Maven/Node 都不需要，容器内构建）
 apt install -y docker.io docker-compose-v2
 # 2. clone 仓库
 git clone <仓库地址> /opt/mini-spread
 # 3. 准备公共 jar（二选一；详见 backend/minispread-common/README.md）
-cd /opt/mini-spread && bash scripts/sync-common.sh   # a. CVM 上自己构建（无 Maven 自动用 maven 容器）
+cd /opt/mini-spread && bash scripts/sync-common.sh   # a. 本机构建（无 Maven 自动用 maven 容器）
 # b. 开发机 scp: scp backend/user-service/lib/minispread-common-* <本机>:/opt/mini-spread/backend/user-service/lib/
-# 4. 单元目录填 .env（MYSQL_HOST=MySQL 机内网 IP；REDIS_HOST=Redis 机内网 IP）
+# 4. 单元目录填 .env（MYSQL_HOST / REDIS_HOST：单机=本机内网 IP，多机=MySQL/Redis 机内网 IP）
 cd /opt/mini-spread/backend/user-service
 cp .env.example .env && vi .env
 # 5. 启动
 docker compose -p mini-spread-user up -d --build
 ```
 
+- **单机形态的坑**：服务容器跑 bridge 网络，`MYSQL_HOST`/`REDIS_HOST` 必须填**本机内网 IP**（容器内 127.0.0.1 指向容器自己）；而 Nginx 用 host 网络，其 `UPSTREAM_*` 反而要填 **127.0.0.1**。
+- 部署顺序：公共包（必须早于 `compose build`，`lib/` 不进 git）→ 5 服务 + admin-web（彼此无依赖，顺序任意）→ Nginx（最后，上游须先在）。
 - 更新重启：`git pull` →（公共 jar 变更时 `sync-common.sh`）→ 单元目录 `docker compose -p <项目名> up -d --build`；日志/状态：`docker compose -p <项目名> ps` / `logs -f`。
 - compose 自动读取单元目录内 `.env`；`SPRING_PROFILES_ACTIVE` 默认 `prod`，`application-prod.yml` 无默认值、全部强制环境变量。
 - 本地自签证书：`mkdir -p deploy/nginx/ssl && openssl req -x509 -newkey rsa:2048 -keyout deploy/nginx/ssl/api.example.com.key -out deploy/nginx/ssl/api.example.com.pem -days 3650 -nodes -subj "/CN=api.example.com"`（切勿提交）。
-- MySQL 8 / Redis 7 不在 compose 内，各独立一台 CVM 裸装。
+- MySQL 8 / Redis 7 不在 compose 内，裸装（单机与服务同机，多机各独立一台）。
 
 ### 管理后台 frontends/video-admin-web
 
@@ -89,17 +93,17 @@ Node.js ≥ 20.19（Vite 8 要求）。
 
 无 npm 构建，用微信开发者工具直接打开 `frontends/wechat-app/` 目录。后端地址硬编码在 `config.js` 的 `baseUrl`（当前为 `https://api.flowyflix.com`），本地开发需 hosts 指向 + 自签证书。appid `wx39b3ab77d63e9dee`（须与 `.env` 中 `WECHAT_APPID` 一致）。
 
-## 运行环境差异（本地 vs CVM 生产）
+## 运行环境差异（本地开发 vs 生产）
 
-| 维度 | 本地开发 | CVM 生产 |
+| 维度 | 本地开发 | 生产（单机 / 多机） |
 |---|---|---|
-| 后端启动 | mvn 直跑（dev profile） | docker compose（prod profile，每单元一台 CVM） |
+| 后端启动 | mvn 直跑（dev profile） | docker compose（prod profile） |
 | Profile | `dev`：默认值齐全，开箱可启动 | `prod`：无默认值，全部强制环境变量 |
-| MySQL / Redis | 本机（Homebrew，localhost） | 各独立一台 CVM 裸装（apt，强密码，3306/6379 仅各服务机内网 IP） |
+| MySQL / Redis | 本机（Homebrew，localhost） | 裸装（apt，强密码）；多机形态 3306/6379 仅各服务机内网 IP 可访 |
 | COS | 开发 Bucket（凭证填 `.env` / shell 环境变量） | 生产 Bucket |
 | SSL | 自签名证书（`deploy/nginx/ssl`，切勿提交） | 真实证书；推荐腾讯云 CDN 做 HTTPS 终止，源站 Nginx 只留 80 |
-| 管理后台 | `npm run dev`（5173，代理 localhost:8082） | 独立容器（node 构建 → nginx 托管），admin-web 机 8086，入口机 `/admin/` 反代；宿主机无需 Node |
-| 端口 | 各端口直连宿主机（8081~8085） | 各机 808X 绑 0.0.0.0，安全组仅放行入口机内网 IP；仅入口机 Nginx 80/443 对外（host 网络 + 安全组） |
+| 管理后台 | `npm run dev`（5173，代理 localhost:8082） | 独立容器（node 构建 → nginx 托管），8086，Nginx `/admin/` 反代；宿主机无需 Node |
+| 端口 | 各端口直连宿主机（8081~8085） | 808X 绑 0.0.0.0；多机形态安全组仅放行入口机内网 IP；仅 Nginx 80/443 对外（host 网络 + 安全组） |
 | 域名 | hosts 指向 127.0.0.1 | 已备案域名，DNS 指向入口机公网 IP |
 | JDK / Maven | 宿主机需系统 Maven（直跑/公共模块构建用） | 仅存在于 Docker 构建镜像内，宿主机不需要（公共模块用一次性 maven 容器构建） |
 
@@ -127,7 +131,8 @@ Node.js ≥ 20.19（Vite 8 要求）。
 
 ### 文档
 
-- 文档分两层：`docs/design.md` 只放**整体设计**（服务拆分、服务间协调、核心数据流、部署拓扑）；**各项目设计放各项目 README.md**（`backend/<service>/`、`backend/minispread-common/`、`backend/data/`、`frontends/*/`、`deploy/nginx/`），设计变更时更新对应文档（design.md 末尾有索引表）。
+- 文档分两层：`docs/design.md` 放**整体设计 + 部署手册**（前半：服务拆分、服务间协调、核心数据流；后半：第 1 章环境准备、第 2 章单机/多机部署）；**各项目设计放各项目 README.md**（`backend/<service>/`、`backend/minispread-common/`、`backend/data/`、`frontends/*/`、`deploy/nginx/`），设计变更时更新对应文档（design.md 末尾有索引表）。
+- 部署章节的分工：design.md 第 2 章只写**跨单元的顺序、清单与形态差异**，逐单元的分步命令留在各 README 的「Docker 部署（prod）」节，design.md 用表格链接过去 —— 新增服务时必须在 design.md 的 2.1.2 / 2.2.2 两张表里各加一行，否则新服务在部署手册里等于不存在。
 - 过程性 spec/plan 写入 `docs/superpowers/{specs,plans}/` 按 `YYYY-MM-DD-<topic>.md` 归档（已落地设计的历史记录，状态已标注「已实现」），**不要**合并回 design.md / README；已作废的旧设计归档已删除。
 - `docs/superpowers/` 是本地开发中间过程，**不提交 git**（已 gitignore，commit 本身即修改记录）。
 

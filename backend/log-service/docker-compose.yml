@@ -1,5 +1,5 @@
 # ============================================================
-# 行为日志服务 — 独立部署单元（独立一台 CVM）
+# 行为日志服务 — 独立部署单元（可同机共存或独占一台 CVM）
 # 启动: docker compose -p mini-spread-log up -d --build
 # 前置: 构建并分发公共 jar 到本目录 lib/（见 backend/minispread-common/README.md）
 # ============================================================
@@ -10,7 +10,7 @@ services:
       dockerfile: Dockerfile
     container_name: mini-spread-log
     ports:
-      - "8084:8084"   # 安全组仅放行 nginx 机内网 IP
+      - "8084:8084"   # 多机形态安全组仅放行 nginx 机内网 IP；单机形态供本机 nginx 经 127.0.0.1 反代
     environment:
       TZ: Asia/Shanghai
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}

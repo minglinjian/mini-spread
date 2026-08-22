@@ -2,7 +2,7 @@
 # Nginx — 独立部署单元（唯一对外入口）
 # 启动: docker compose -p mini-spread-nginx up -d
 # network_mode: host — 直接监听宿主机 80/443
-# 反代目标为各服务机内网 IP（.env 的 UPSTREAM_* 注入 nginx.conf 模板）
+# 反代目标由 .env 的 UPSTREAM_* 注入 nginx.conf 模板（单机填 127.0.0.1，多机填各服务机内网 IP）
 # ============================================================
 services:
   nginx:

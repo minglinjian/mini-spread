@@ -15,20 +15,22 @@ Node.js ≥ 20.19（Vite 8 要求）。
 
 ## 部署
 
-### 本地部署（开发）
+### 本地开发（npm run dev）
 
 ```bash
 npm install
 npm run dev    # http://localhost:5173，/api 代理到 localhost:8082（本地直跑的 video-admin-service）
 ```
 
-### CVM 部署（独立一台 CVM，prod）
+### Docker 部署（prod）
+
+单机部署（与其他单元同机）与多机部署（独占一台 CVM）**共用本节步骤，且没有任何差异** —— 本单元不读 `.env`，也不直连 MySQL/Redis，只被 Nginx 以 `/admin/` 反代。整体部署顺序与前置环境见 [docs/design.md](../../docs/design.md) 第 2 章。
 
 ```bash
-# 1. 新机装 Docker + 安全组（22 仅运维 IP；8086 仅 nginx 机内网 IP）
+# 1. 装 Docker + 安全组（22 仅运维 IP；8086 仅 nginx 机内网 IP。单机部署时本单元无需额外放行）
 # 2. clone 仓库
 git clone <仓库地址> /opt/mini-spread
-# 3. 启动（容器内 node 构建 → nginx 托管，无需 .env）
+# 3. 启动（容器内 node 构建 → nginx 托管，无需 .env，宿主机不需要 Node）
 cd /opt/mini-spread/frontends/video-admin-web
 docker compose -p mini-spread-admin-web up -d --build
 ```

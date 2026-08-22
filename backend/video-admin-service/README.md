@@ -66,7 +66,7 @@ controller/AuthController / VideoAdminController
 
 ## 部署
 
-### 本地部署（开发机直跑）
+### 本地开发（mvn 直跑）
 
 前置：本地 MySQL 8 / Redis 7（dev profile 默认 localhost root/root 无密码）、已导入 [backend/data/schema.sql](../data/schema.sql)、已构建 minispread-common 进本地 Maven 仓库（见 [backend/minispread-common/README.md](../minispread-common/README.md)）；`COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_BUCKET` / `COS_CDN_DOMAIN` / `CDN_AUTH_KEY` 需先在 shell 中导出。
 
@@ -75,10 +75,12 @@ cd backend/video-admin-service
 SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run   # 端口 8082
 ```
 
-### CVM 部署（独立一台 CVM，prod）
+### Docker 部署（prod）
+
+单机部署（与其他单元同机）与多机部署（独占一台 CVM）**共用本节步骤**，差异只在第 4 步 `.env` 的 IP 填法。整体部署顺序与前置环境见 [docs/design.md](../../docs/design.md) 第 2 章。
 
 ```bash
-# 1. 新机装 Docker + 安全组（22 仅运维 IP；8082 仅 nginx 机内网 IP）
+# 1. 装 Docker + 安全组（22 仅运维 IP；8082 仅 nginx 机内网 IP。单机部署时本单元无需额外放行）
 # 2. clone 仓库
 git clone <仓库地址> /opt/mini-spread
 # 3. 准备公共 jar（二选一，见 backend/minispread-common/README.md）
@@ -86,12 +88,21 @@ git clone <仓库地址> /opt/mini-spread
 #    b. 开发机 scp（开发机先跑过 sync-common.sh 才有 lib/）:
 #       scp backend/video-admin-service/lib/minispread-common-* \
 #           <本机>:/opt/mini-spread/backend/video-admin-service/lib/
-# 4. 填 .env（MYSQL_HOST = MySQL 机内网 IP；CDN_AUTH_KEY 与 recommend 机一致）
+# 4. 填 .env（见下方说明）
 cd /opt/mini-spread/backend/video-admin-service
 cp .env.example .env && vi .env
 # 5. 启动
 docker compose -p mini-spread-admin up -d --build
 ```
+
+第 4 步 `.env` 关键项：
+
+| 变量 | 单机部署 | 多机部署 |
+|---|---|---|
+| `MYSQL_HOST` | **本机内网 IP**（容器内 127.0.0.1 指向容器自己，够不到宿主机） | MySQL 机内网 IP |
+| `CDN_AUTH_KEY` | 与 video-recommend-service 填同一值，不一致表现为播放 403；**空值直接启动失败** | 同左（admin 机与 recommend 机两处一致） |
+| `COS_*` | 腾讯云 COS + CDN 凭证，两种形态相同（准备步骤见 design.md 1.6） | 同左 |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `ADMIN_AUTH_SECRET` | 管理端账号与 JWT 密钥，本单元独有 | 同左 |
 
 ### 更新重启
 
