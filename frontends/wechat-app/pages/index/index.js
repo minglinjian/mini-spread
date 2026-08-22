@@ -297,8 +297,9 @@ Page({
   onShareAppMessage() {
     const video = this.data.videos[this.data.currentIndex]
     if (!video) {
-      // 极端时序（列表未就绪）: 返回默认卡片，不生成 share_id
-      return { title: '视频流', path: '/pages/index/index' }
+      // 极端时序（列表未就绪）: 返回默认卡片，不生成 share_id；
+      // 标题显式传空串不展示（省略 title 会回落显示小程序名称）
+      return { title: '', path: '/pages/index/index' }
     }
 
     // 生成 share_id（身份从当前 token 解码: user_flag=0 用户 / user_flag=1 访客）
