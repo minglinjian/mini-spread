@@ -135,10 +135,11 @@ SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run   # 端口 8083
 # 1. 新机装 Docker + 安全组（22 仅运维 IP；8083 仅 nginx 机内网 IP）
 # 2. clone 仓库
 git clone <仓库地址> /opt/mini-spread
-# 3. 准备公共 jar（二选一）
+# 3. 准备公共 jar（二选一，见 backend/minispread-common/README.md）
 #    a. 本机构建: cd /opt/mini-spread && bash scripts/sync-common.sh
-#    b. 开发机 scp: scp backend/video-recommend-service/lib/minispread-common-* \
-#                  <本机>:/opt/mini-spread/backend/video-recommend-service/lib/
+#    b. 开发机 scp（开发机先跑过 sync-common.sh 才有 lib/）:
+#       scp backend/video-recommend-service/lib/minispread-common-* \
+#           <本机>:/opt/mini-spread/backend/video-recommend-service/lib/
 # 4. 填 .env（MYSQL_HOST = MySQL 机内网 IP；REDIS_HOST = Redis 机内网 IP；
 #    USER_AUTH_SECRET 与 user 机、CDN_AUTH_KEY 与 admin 机一致）
 cd /opt/mini-spread/backend/video-recommend-service
@@ -151,7 +152,7 @@ docker compose -p mini-spread-recommend up -d --build
 
 ```bash
 cd /opt/mini-spread && git pull                      # 拉代码
-bash scripts/sync-common.sh                          # 公共 jar 有变更时
+bash scripts/sync-common.sh                          # 重跑（幂等；lib/ 不进 git，不会随 pull 更新）
 cd backend/video-recommend-service
 docker compose -p mini-spread-recommend up -d --build
 docker compose -p mini-spread-recommend restart      # 仅重启（不动镜像）

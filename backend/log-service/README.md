@@ -66,10 +66,11 @@ SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run   # 端口 8084
 # 1. 新机装 Docker + 安全组（22 仅运维 IP；8084 仅 nginx 机内网 IP）
 # 2. clone 仓库
 git clone <仓库地址> /opt/mini-spread
-# 3. 准备公共 jar（二选一）
+# 3. 准备公共 jar（二选一，见 backend/minispread-common/README.md）
 #    a. 本机构建: cd /opt/mini-spread && bash scripts/sync-common.sh
-#    b. 开发机 scp: scp backend/log-service/lib/minispread-common-* \
-#                  <本机>:/opt/mini-spread/backend/log-service/lib/
+#    b. 开发机 scp（开发机先跑过 sync-common.sh 才有 lib/）:
+#       scp backend/log-service/lib/minispread-common-* \
+#           <本机>:/opt/mini-spread/backend/log-service/lib/
 # 4. 填 .env（MYSQL_HOST = MySQL 机内网 IP；REDIS_HOST = Redis 机内网 IP）
 cd /opt/mini-spread/backend/log-service
 cp .env.example .env && vi .env
@@ -81,7 +82,7 @@ docker compose -p mini-spread-log up -d --build
 
 ```bash
 cd /opt/mini-spread && git pull                      # 拉代码
-bash scripts/sync-common.sh                          # 公共 jar 有变更时
+bash scripts/sync-common.sh                          # 重跑（幂等；lib/ 不进 git，不会随 pull 更新）
 cd backend/log-service
 docker compose -p mini-spread-log up -d --build      # 重建镜像并重启
 docker compose -p mini-spread-log restart            # 仅重启（不动镜像）

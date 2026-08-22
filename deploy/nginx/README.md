@@ -41,7 +41,7 @@ openssl req -x509 -newkey rsa:2048 \
 
 ## 本地部署
 
-前置：本机已装 Docker（macOS Docker Desktop 需在设置中开启 host 网络）；各服务已在本机跑起来（mvn 直跑 localhost:8081~8084 / admin-web 5173）。
+前置：本机已装 Docker（macOS Docker Desktop 需在设置中开启 host 网络）；各服务已在本机 mvn 直跑（localhost:8081~8084）。注意 `/admin/` 反代固定 8086，本地无 admin-web 容器时该路径不可用——管理后台本地开发直接用 `npm run dev`（5173），不经 nginx。
 
 ```bash
 cd deploy/nginx

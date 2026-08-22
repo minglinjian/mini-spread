@@ -129,10 +129,13 @@
 ### 部署顺序
 
 ```
+⓪ 公共 jar      开发机 bash scripts/sync-common.sh 一次 → scp 到各服务机；
+               或各服务机 clone 后自行构建（二选一，见 backend/minispread-common/README.md）
+               必须在服务机 docker compose build 之前完成（lib/ 不进 git）
 ① MySQL 机      装 MySQL 8、建库建账号、导 schema.sql（步骤见下）
 ② Redis 机      装 Redis 7、设密码（步骤见下）
-③ 5 台服务机     各自：装 Docker → 安全组 → clone 仓库 → 公共 jar（本机构建或 scp）
-               → 单元目录 .env → docker compose up -d --build
+③ 5 台服务机     各自：装 Docker → 安全组 → clone 仓库 → 单元目录 .env
+               → docker compose up -d --build（公共 jar 已由 ⓪ 准备）
                （服务间无调用，5 台顺序任意；步骤见各服务 README「CVM 部署」）
 ④ admin-web 机  装 Docker → 安全组 → clone 仓库 → compose up -d --build
                （见 frontends/video-admin-web/README.md）
@@ -141,7 +144,18 @@
 ⑥ 验证          curl 健康检查（见下）
 ```
 
-### 1. 各机初始化（①~⑤ 共有的第一步）
+### 单机测试（可选前置：先在现有这一台 CVM 上把 7 个单元全部跑通）
+
+拆机前可先在一台 CVM 上验证，流程与多机一致，只有 IP 填法不同：
+
+1. 安全组**不用动**（22 运维 IP + 80/443 现状即可）：所有访问都是本机内部流量，不经过安全组
+2. clone 仓库 → `bash scripts/sync-common.sh`（一次生成 5 个服务的 lib/）
+3. 各服务单元 `.env`：`MYSQL_HOST` / `REDIS_HOST` 填**本机内网 IP**（容器内的 127.0.0.1 是容器自己，够不到宿主机）
+4. 入口机 nginx `.env`：`UPSTREAM_*` 填 **127.0.0.1**（同机回环）
+5. 按 ③④⑤ 顺序启动各单元（同机执行）
+6. 验证通过后，新购 8 台 CVM，按多机流程拆走
+
+### 1. 服务机/入口机初始化（③④⑤ 共有的第一步）
 
 ```bash
 # 系统：Ubuntu 22.04；仅需安装 Docker（JDK/Maven/Node 都不需要，容器内构建）
