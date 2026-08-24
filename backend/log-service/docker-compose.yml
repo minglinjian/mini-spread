@@ -22,4 +22,17 @@ services:
       REDIS_HOST: ${REDIS_HOST}
       REDIS_PORT: ${REDIS_PORT}
       REDIS_PASSWORD: ${REDIS_PASSWORD}
+      MQ_HOST: ${MQ_HOST}
+      MQ_PORT: ${MQ_PORT}
+      MQ_USERNAME: ${MQ_USERNAME}
+      MQ_PASSWORD: ${MQ_PASSWORD}
+      MQ_VHOST: ${MQ_VHOST}
+      MQ_BATCH_SIZE: ${MQ_BATCH_SIZE:-500}
+      MQ_BATCH_TIMEOUT_MS: ${MQ_BATCH_TIMEOUT_MS:-2000}
+      LOG_RETRY_TIMES: ${LOG_RETRY_TIMES:-1}
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"    # 单文件 50MB 轮转（防日志膨胀占满磁盘）
+        max-file: "3"
     restart: unless-stopped

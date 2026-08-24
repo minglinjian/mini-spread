@@ -28,7 +28,7 @@
 | 上传 | 预签名 URL 前端直传（视频数据不经过 CVM） |
 | 定时任务 | Spring `@Scheduled`（job-service） |
 | 认证 | JWT（jjwt 0.12）：管理端 `/api/admin/**` 拦截器校验；小程序 user-service 签发、recommend 验签、log-service 仅解析 |
-| 容器化 | Docker Compose，7 个独立部署单元（5 服务 + admin-web + Nginx），可全部落在 1 台机器或分散到 9 台 |
+| 容器化 | Docker Compose，8 个独立部署单元（5 服务 + admin-web + Nginx + RabbitMQ），可全部落在 1 台机器或分散到 10 台 |
 
 ## 服务拆分
 
@@ -65,7 +65,7 @@
                    └────────────────┘
 ```
 
-上图是**逻辑拓扑**，与机器台数无关：7 个部署单元可以全落在 1 台机器（[2.1 单机部署](#21-单机部署1-台机器)），也可以一单元一台分散到 9 台（[2.2 CVM 部署](#22-cvm-部署9-台机器)）。单元是否同机只影响 `.env` 里的 IP 填法，代码与配置结构完全不变。
+上图是**逻辑拓扑**，与机器台数无关：8 个部署单元可以全落在 1 台机器（[2.1 单机部署](#21-单机部署1-台机器)），也可以一单元一台分散到 10 台（[2.2 CVM 部署](#22-cvm-部署10-台机器)）。单元是否同机只影响 `.env` 里的 IP 填法，代码与配置结构完全不变。
 
 ### 各服务职责
 
@@ -74,7 +74,7 @@
 | 用户服务 | 8081 | 微信登录（code → jscode2session），签发 user/visitor 双模式 JWT | `t_user` | [backend/user-service/README.md](../backend/user-service/README.md) |
 | 视频管理服务 | 8082 | 视频 CRUD/上下架、COS 预签名直传、批量上传、管理端 JWT 认证 | `t_video_info` | [backend/video-admin-service/README.md](../backend/video-admin-service/README.md) |
 | 视频推荐服务 | 8083 | 推荐 feed（召回只读 Redis + 特征过滤 + MySQL 补全）、曝光/下发去重、CDN 签名下发 | —（只读 t_video_info/t_video_stat） | [backend/video-recommend-service/README.md](../backend/video-recommend-service/README.md) |
-| 日志服务 | 8084 | 行为/分享/点击日志落库，曝光 ZSet 实时写入 | `t_login_log` `t_video_action_log` `t_share_log` `t_share_click_log` | [backend/log-service/README.md](../backend/log-service/README.md) |
+| 日志服务 | 8084 | 行为/分享/点击日志接收入队 + 攒批消费批量落库，曝光 ZSet 批量写 | `t_login_log` `t_video_action_log` `t_share_log` `t_share_click_log` | [backend/log-service/README.md](../backend/log-service/README.md) |
 | 定时任务服务 | 8085 | 无 HTTP：定时聚合计数 + 重建热门/特征缓存 | `t_video_stat` | [backend/job-service/README.md](../backend/job-service/README.md) |
 
 ## 服务间协调（共享 MySQL + Redis 约定 key）
@@ -85,16 +85,17 @@
 |---|---|---|---|
 | `video:popular` | job-service | recommend | 热门 top100 ZSet，score=播放数（每 5 分钟重建） |
 | `video:feature:{video_id}` | job-service | recommend | 视频特征 String(JSON: cate/keyword)，只写 status=1，每 10 分钟重写，TTL 7 天 |
-| `user:exposure:{uid}` / `visitor:exposure:{vid}` | log-service | recommend | 曝光去重 ZSet（容量 500，TTL 7 天） |
+| `user:exposure:{uid}` / `visitor:exposure:{vid}` | log-service（消费端 pipeline 批量写） | recommend | 曝光去重 ZSet（容量 500，TTL 7 天；最长 ~2 秒延迟） |
 | `user:history:{uid}` / `visitor:history:{vid}` | recommend | recommend | 下发去重 ZSet（容量 200，TTL 30 分钟） |
 
 - 有 userId 用 `user:` key，否则用 `visitor:` key；同一事件只写一个 key。
+- RabbitMQ：队列 `log.report`（durable，log-service 启动时声明），log-service 独占生产/消费，行为上报经它攒批（500 条/2 秒）后批量落库。
 - 共享表归属见上表「拥有数据表」列；DDL 唯一来源为 [backend/data/schema.sql](../backend/data/schema.sql)。
 - 认证链：user-service 签发 JWT（`USER_AUTH_SECRET`）→ recommend 验签（同密钥）→ log-service 不验签仅解析 payload；管理端另用 `ADMIN_AUTH_SECRET`。
 
 ### 两条核心数据流
 
-**C 端**：小程序 `wx.login` → user-service 调微信 `jscode2session` → 落 `t_user`；推荐 feed 召回**只读 Redis**（`video:popular`），特征过滤读 `video:feature:{id}`（cate 白名单 `valid-cates`，fail-closed），MySQL 只做补全；行为上报 log-service 落库（`exposure` 同步写曝光 ZSet）→ job-service 每 5 分钟聚合 → `t_video_stat` → 重建热门池。
+**C 端**：小程序 `wx.login` → user-service 调微信 `jscode2session` → 落 `t_user`；推荐 feed 召回**只读 Redis**（`video:popular`），特征过滤读 `video:feature:{id}`（cate 白名单 `valid-cates`，fail-closed），MySQL 只做补全；行为上报 log-service 入 RabbitMQ 队列 → 消费端攒批（500 条/2 秒）落库 + 曝光 ZSet 批量写 → job-service 每 5 分钟聚合 → `t_video_stat` → 重建热门池。
 
 **B 端**：JWT 登录 → `prepare-upload` 拿 COS 预签名 PUT URL（10 分钟有效）→ 浏览器直传 COS → `save` 写 `t_video_info`（status=0 未上架，人工审核后手动发布）。
 
@@ -106,13 +107,14 @@
 
 | 小节 | 内容 | 单机形态 | 多机形态 |
 |---|---|---|---|
-| [1.1](#11-机器规划) | 机器规划 | 1 台 | 9 台 |
+| [1.1](#11-机器规划) | 机器规划 | 1 台 | 10 台 |
 | [1.2](#12-安全组) | 安全组 | 只需 22 + 80/443 | 逐台按内网 IP 放行 |
-| [1.3](#13-docker) | Docker | 装 1 台 | 装 7 台（跑容器的机器） |
+| [1.3](#13-docker) | Docker | 装 1 台 | 装 8 台（跑容器的机器） |
 | [1.4](#14-mysql-8) | MySQL 8 | 与服务同机裸装 | 独立 1 台裸装 |
 | [1.5](#15-redis-7) | Redis 7 | 与服务同机裸装 | 独立 1 台裸装 |
 | [1.6](#16-腾讯云-cos--cdn) | 腾讯云 COS + CDN | 相同 | 相同 |
 | [1.7](#17-域名与-ssl-证书) | 域名与 SSL 证书 | 相同 | 相同 |
+| [1.8](#18-rabbitmq) | RabbitMQ | 与服务同机跑容器 | 独立 1 台（第 10 台） |
 
 系统统一 **Ubuntu 22.04**。
 
@@ -120,7 +122,7 @@
 
 ### 单机形态（1 台）
 
-7 个 compose 单元 + MySQL + Redis 全部落在同一台 CVM。
+8 个 compose 单元 + MySQL + Redis 全部落在同一台 CVM。
 
 ```
 ┌─ 一台 CVM（如 10.0.0.10）───────────────────────────────┐
@@ -132,12 +134,13 @@
 │    └─ 容器经【本机内网 IP】访问 ↓（不能填 127.0.0.1）      │
 │                                                         │
 │  MySQL:3306（裸装）        Redis:6379（裸装）            │
+│  RabbitMQ:5672/15672（deploy/rabbitmq 单元容器）          │
 └─────────────────────────────────────────────────────────┘
 ```
 
-> **关键坑**：服务容器跑在 bridge 网络，容器内的 `127.0.0.1` 指向容器自己，够不到宿主机。所以 `.env` 的 `MYSQL_HOST` / `REDIS_HOST` 必须填**本机内网 IP**（如 10.0.0.10），不能填 127.0.0.1。Nginx 是 host 网络，其 `UPSTREAM_*` 反而**要填 127.0.0.1**。
+> **关键坑**：服务容器跑在 bridge 网络，容器内的 `127.0.0.1` 指向容器自己，够不到宿主机。所以 `.env` 的 `MYSQL_HOST` / `REDIS_HOST` / `MQ_HOST`（log-service）必须填**本机内网 IP**（如 10.0.0.10），不能填 127.0.0.1。Nginx 是 host 网络，其 `UPSTREAM_*` 反而**要填 127.0.0.1**。
 
-### 多机形态（9 台）
+### 多机形态（10 台）
 
 一个部署单元一台机器，全部**同地域同 VPC**（内网互通）。IP 为示例，按实际分配填写，全文档统一引用这套约定：
 
@@ -150,6 +153,7 @@
 | log 机 | log-service | `mini-spread-log` | 8084 | 10.0.0.14 |
 | job 机 | job-service | `mini-spread-job` | 无（不发布） | 10.0.0.15 |
 | admin-web 机 | 管理后台静态站 | `mini-spread-admin-web` | 8086 | 10.0.0.16 |
+| RabbitMQ 机 | RabbitMQ（log-service 上报队列） | `mini-spread-mq` | 5672/15672 | 10.0.0.23 |
 | MySQL 机 | MySQL 8 裸装 | — | 3306 | 10.0.0.21 |
 | Redis 机 | Redis 7 裸装 | — | 6379 | 10.0.0.22 |
 
@@ -159,7 +163,7 @@
 
 腾讯云控制台配置，**默认拒绝**。出站规则所有机器默认全放通，不用配。
 
-**单机形态**：只需两条 —— 22（仅运维出口 IP/32）+ 80/443（0.0.0.0/0）。7 个单元之间、以及到 MySQL/Redis 的访问都是本机内部流量，不经过安全组。
+**单机形态**：只需两条 —— 22（仅运维出口 IP/32）+ 80/443（0.0.0.0/0）。8 个单元之间、以及到 MySQL/Redis/RabbitMQ 的访问都是本机内部流量，不经过安全组。
 
 **多机形态**：逐台配置入站规则。
 
@@ -172,6 +176,8 @@
 | log 机 | 8084 | 入口机内网 IP | nginx 反代 |
 | admin-web 机 | 8086 | 入口机内网 IP | nginx 反代 |
 | job 机 | —— | —— | 无 HTTP 端口，除 22 外不放行任何端口 |
+| RabbitMQ 机 | 5672 | log 机内网 IP | AMQP：log-service 生产/消费（nginx 不访问） |
+| RabbitMQ 机 | 15672 | 运维出口 IP/32 | 管理页（看队列堆积） |
 | MySQL 机 | 3306 | 5 台服务机内网 IP | 数据访问链：服务机 → MySQL（nginx 不访问） |
 | Redis 机 | 6379 | 5 台服务机内网 IP | 数据访问链：服务机 → Redis（nginx 不访问） |
 
@@ -181,7 +187,7 @@
 
 ## 1.3 Docker
 
-所有跑容器的机器都要装（单机 1 台；多机 7 台：5 服务机 + admin-web 机 + 入口机）。**JDK / Maven / Node 都不需要**，全部在容器内构建。
+所有跑容器的机器都要装（单机 1 台；多机 8 台：5 服务机 + admin-web 机 + 入口机 + RabbitMQ 机）。**JDK / Maven / Node 都不需要**，全部在容器内构建。
 
 ```bash
 apt install -y docker.io docker-compose-v2
@@ -247,6 +253,22 @@ systemctl enable --now redis-server
 - 自持证书方案：证书 `域名.pem` + 私钥 `域名.key` 放入入口机 `deploy/nginx/ssl/`（已 gitignore，**切勿提交**），并让 `.env` 的 `NGINX_SSL_CERT` / `NGINX_SSL_CERT_KEY` 路径匹配
 - 本地自签证书生成命令见 [deploy/nginx/README.md](../deploy/nginx/README.md) 的「SSL」节
 
+## 1.8 RabbitMQ
+
+log-service 上报链路的消息队列（队列 `log.report`，durable，由 log-service 启动时自动声明），独立部署单元 `deploy/rabbitmq/`（compose 项目名 `mini-spread-mq`，镜像 `rabbitmq:3.13-management`，数据卷持久化 `/var/lib/rabbitmq`）。
+
+```bash
+# 单机形态与服务同机；多机形态为第 10 台 CVM 独占
+cd /opt/mini-spread/deploy/rabbitmq
+cp .env.example .env && vi .env   # 只填 MQ_USERNAME / MQ_PASSWORD
+docker compose -p mini-spread-mq up -d
+```
+
+- `.env` 只含 `MQ_USERNAME` / `MQ_PASSWORD`（guest 账号仅限本机访问，建 `mini_spread` 专用账号），**必须与 `backend/log-service/.env` 的 `MQ_USERNAME` / `MQ_PASSWORD` 完全一致**，否则 log-service 无法连接。
+- 端口：5672（AMQP，log-service 生产/消费）、15672（管理页，看队列堆积）；详细部署与监控命令见 [deploy/rabbitmq/README.md](../deploy/rabbitmq/README.md)。
+- 本地开发：`brew install rabbitmq && brew services start rabbitmq`（localhost:5672，guest/guest），dev profile 默认直连。
+- 迁移预案：可平滑迁至腾讯云 TDMQ RabbitMQ 版（兼容 AMQP 协议），换 log-service 的 `spring.rabbitmq.*` 地址与账号即可，`LogMessageProducer` 接口隔离、业务代码零改动。
+
 ---
 
 # 2. 部署
@@ -255,18 +277,18 @@ systemctl enable --now redis-server
 
 | | 2.1 单机部署 | 2.2 CVM 部署 |
 |---|---|---|
-| 机器数 | 1 台 | 9 台 |
+| 机器数 | 1 台 | 10 台 |
 | 用途 | 上线前低成本验证 / 小流量起步 | 生产目标形态 |
 | 公共包准备 | 本机 `sync-common.sh` 跑一次 | 各机自建，或开发机构建后 scp |
-| 服务 `.env` 的 `MYSQL_HOST`/`REDIS_HOST` | **本机内网 IP** | MySQL 机 / Redis 机内网 IP |
+| 服务 `.env` 的 `MYSQL_HOST`/`REDIS_HOST`/`MQ_HOST` | **本机内网 IP** | MySQL 机 / Redis 机内网 IP（`MQ_HOST` 仅 log-service，= RabbitMQ 机内网 IP） |
 | Nginx `.env` 的 `UPSTREAM_*` | **127.0.0.1** | 各服务机内网 IP |
 | 安全组 | 22 + 80/443 | 逐台按内网 IP 放行 |
 
-两种形态的部署顺序一致：**公共包 → 各服务 → Nginx（最后）→ 验证**。Nginx 放最后是因为它反代的上游必须先在。5 个服务之间无调用，彼此顺序任意。
+两种形态的部署顺序一致：**RabbitMQ → 公共包 → 各服务 → Nginx（最后）→ 验证**。RabbitMQ 须早于 log-service（log-service 有重试+丢弃兜底，MQ 未就绪不会挂，但正常顺序先 MQ）；Nginx 放最后是因为它反代的上游必须先在。5 个服务之间无调用，彼此顺序任意。
 
 ## 2.1 单机部署（1 台机器）
 
-前置：已完成 [1.3 Docker](#13-docker)、[1.4 MySQL 8](#14-mysql-8)、[1.5 Redis 7](#15-redis-7)、[1.6 COS + CDN](#16-腾讯云-cos--cdn)、[1.7 域名与证书](#17-域名与-ssl-证书)（全部装在这一台），安全组已放行 22 + 80/443。
+前置：已完成 [1.3 Docker](#13-docker)、[1.4 MySQL 8](#14-mysql-8)、[1.5 Redis 7](#15-redis-7)、[1.6 COS + CDN](#16-腾讯云-cos--cdn)、[1.7 域名与证书](#17-域名与-ssl-证书)、[1.8 RabbitMQ](#18-rabbitmq)（全部装在这一台），安全组已放行 22 + 80/443。
 
 先 clone 仓库（后续所有步骤都在这个目录下）：
 
@@ -286,16 +308,17 @@ cd /opt/mini-spread && bash scripts/sync-common.sh
 
 ### 2.1.2 各服务部署
 
-6 个单元（5 个后端服务 + admin-web）逐个起。每个单元的完整命令见其 README 的「**Docker 部署（prod）**」节（下表「部署步骤」列直达），本节只列清单与本形态特有的 `.env` 填法。
+7 个单元（RabbitMQ + 5 个后端服务 + admin-web）逐个起，**RabbitMQ 先于 log-service**。每个单元的完整命令见其 README 的「**Docker 部署（prod）**」节（RabbitMQ 单元见其「部署」节；下表「部署步骤」列直达），本节只列清单与本形态特有的 `.env` 填法。
 
 | # | 部署单元 | 目录 | compose 项目名 | 端口 | 本形态 `.env` 关键项 | 部署步骤 |
 |---|---|---|---|---|---|---|
-| 1 | user-service | `backend/user-service` | `mini-spread-user` | 8081 | `MYSQL_HOST`=本机内网 IP；`WECHAT_APPID`/`WECHAT_SECRET`；`USER_AUTH_SECRET` | [user-service README](../backend/user-service/README.md#docker-部署prod) |
-| 2 | video-admin-service | `backend/video-admin-service` | `mini-spread-admin` | 8082 | `MYSQL_HOST`=本机内网 IP；`COS_*`（见 1.6）；`CDN_AUTH_KEY`；`ADMIN_USERNAME`/`ADMIN_PASSWORD`/`ADMIN_AUTH_SECRET` | [video-admin-service README](../backend/video-admin-service/README.md#docker-部署prod) |
-| 3 | video-recommend-service | `backend/video-recommend-service` | `mini-spread-recommend` | 8083 | `MYSQL_HOST`/`REDIS_HOST`=本机内网 IP；`USER_AUTH_SECRET`；`CDN_AUTH_KEY`；`RECOMMEND_VALID_CATES`；`RECOMMEND_RATE_LIMIT_*` | [video-recommend-service README](../backend/video-recommend-service/README.md#docker-部署prod) |
-| 4 | log-service | `backend/log-service` | `mini-spread-log` | 8084 | `MYSQL_HOST`/`REDIS_HOST`=本机内网 IP | [log-service README](../backend/log-service/README.md#docker-部署prod) |
-| 5 | job-service | `backend/job-service` | `mini-spread-job` | 无（不发布） | `MYSQL_HOST`/`REDIS_HOST`=本机内网 IP | [job-service README](../backend/job-service/README.md#docker-部署prod) |
-| 6 | admin-web | `frontends/video-admin-web` | `mini-spread-admin-web` | 8086 | **无 `.env`**（容器内 node 构建 → nginx 托管） | [video-admin-web README](../frontends/video-admin-web/README.md#docker-部署prod) |
+| 1 | RabbitMQ | `deploy/rabbitmq` | `mini-spread-mq` | 5672/15672 | `MQ_USERNAME`/`MQ_PASSWORD`（须与 log-service 的 `.env` 一致） | [deploy/rabbitmq README](../deploy/rabbitmq/README.md#部署) |
+| 2 | user-service | `backend/user-service` | `mini-spread-user` | 8081 | `MYSQL_HOST`=本机内网 IP；`WECHAT_APPID`/`WECHAT_SECRET`；`USER_AUTH_SECRET` | [user-service README](../backend/user-service/README.md#docker-部署prod) |
+| 3 | video-admin-service | `backend/video-admin-service` | `mini-spread-admin` | 8082 | `MYSQL_HOST`=本机内网 IP；`COS_*`（见 1.6）；`CDN_AUTH_KEY`；`ADMIN_USERNAME`/`ADMIN_PASSWORD`/`ADMIN_AUTH_SECRET` | [video-admin-service README](../backend/video-admin-service/README.md#docker-部署prod) |
+| 4 | video-recommend-service | `backend/video-recommend-service` | `mini-spread-recommend` | 8083 | `MYSQL_HOST`/`REDIS_HOST`=本机内网 IP；`USER_AUTH_SECRET`；`CDN_AUTH_KEY`；`RECOMMEND_VALID_CATES`；`RECOMMEND_RATE_LIMIT_*` | [video-recommend-service README](../backend/video-recommend-service/README.md#docker-部署prod) |
+| 5 | log-service | `backend/log-service` | `mini-spread-log` | 8084 | `MYSQL_HOST`/`REDIS_HOST`/`MQ_HOST`=本机内网 IP | [log-service README](../backend/log-service/README.md#docker-部署prod) |
+| 6 | job-service | `backend/job-service` | `mini-spread-job` | 无（不发布） | `MYSQL_HOST`/`REDIS_HOST`=本机内网 IP | [job-service README](../backend/job-service/README.md#docker-部署prod) |
+| 7 | admin-web | `frontends/video-admin-web` | `mini-spread-admin-web` | 8086 | **无 `.env`**（容器内 node 构建 → nginx 托管） | [video-admin-web README](../frontends/video-admin-web/README.md#docker-部署prod) |
 
 单元通用流程（以 user-service 为例，其余同理，只换目录与项目名）：
 
@@ -314,7 +337,7 @@ docker compose -p mini-spread-user up -d --build
 
 ### 2.1.3 Nginx 入口
 
-上面 6 个单元全部起来后再部署，它是唯一对外入口。完整说明见 [deploy/nginx/README.md](../deploy/nginx/README.md#docker-部署prod)。
+上面 7 个单元全部起来后再部署，它是唯一对外入口。完整说明见 [deploy/nginx/README.md](../deploy/nginx/README.md#docker-部署prod)。
 
 ```bash
 cd /opt/mini-spread/deploy/nginx
@@ -341,11 +364,11 @@ UPSTREAM_ADMIN_WEB=127.0.0.1
 
 ### 2.1.5 拆成多机
 
-单机跑通后要扩到 9 台：新购 8 台 CVM → 按 [1.1 多机形态](#多机形态9-台) 规划 IP → 配 [1.2 安全组](#12-安全组)多机规则 → 按 [2.2](#22-cvm-部署9-台机器) 逐台部署 → 最后改入口机 `.env` 的 `UPSTREAM_*` 为各机内网 IP。**代码与 compose 文件不需要任何改动。**
+单机跑通后要扩到 10 台：新购 9 台 CVM → 按 [1.1 多机形态](#多机形态10-台) 规划 IP → 配 [1.2 安全组](#12-安全组)多机规则 → 按 [2.2](#22-cvm-部署10-台机器) 逐台部署 → 最后改入口机 `.env` 的 `UPSTREAM_*` 为各机内网 IP。**代码与 compose 文件不需要任何改动。**
 
-## 2.2 CVM 部署（9 台机器）
+## 2.2 CVM 部署（10 台机器）
 
-前置：9 台机器按 [1.1 多机形态](#多机形态9-台) 规划完毕、[1.2 安全组](#12-安全组) 逐台配好、7 台跑容器的机器装好 [Docker](#13-docker)、MySQL 机与 Redis 机分别完成 [1.4](#14-mysql-8) / [1.5](#15-redis-7)、[COS+CDN](#16-腾讯云-cos--cdn) 与 [域名证书](#17-域名与-ssl-证书) 已就绪。
+前置：10 台机器按 [1.1 多机形态](#多机形态10-台) 规划完毕、[1.2 安全组](#12-安全组) 逐台配好、8 台跑容器的机器装好 [Docker](#13-docker)、MySQL 机与 Redis 机分别完成 [1.4](#14-mysql-8) / [1.5](#15-redis-7)、RabbitMQ 机完成 [1.8 RabbitMQ](#18-rabbitmq)、[COS+CDN](#16-腾讯云-cos--cdn) 与 [域名证书](#17-域名与-ssl-证书) 已就绪。
 
 每台跑容器的机器都要先 clone 仓库：
 
@@ -373,16 +396,17 @@ admin-web 机不涉及公共包（纯前端单元）。
 
 ### 2.2.2 各服务部署
 
-6 台机器各起一个单元，**彼此无依赖，顺序任意**。每台的完整命令见其 README 的「**Docker 部署（prod）**」节（下表「部署步骤」列直达）。
+7 台机器各起一个单元（RabbitMQ 先于 log-service，其余顺序任意）。每台的完整命令见其 README 的「**Docker 部署（prod）**」节（RabbitMQ 单元见其「部署」节；下表「部署步骤」列直达）。
 
 | # | 机器 | 部署单元 | 目录 | compose 项目名 | 端口 | 本形态 `.env` 关键项 | 部署步骤 |
 |---|---|---|---|---|---|---|---|
-| 1 | user 机 10.0.0.11 | user-service | `backend/user-service` | `mini-spread-user` | 8081 | `MYSQL_HOST`=10.0.0.21；`WECHAT_APPID`/`WECHAT_SECRET`；`USER_AUTH_SECRET` | [user-service README](../backend/user-service/README.md#docker-部署prod) |
-| 2 | admin 机 10.0.0.12 | video-admin-service | `backend/video-admin-service` | `mini-spread-admin` | 8082 | `MYSQL_HOST`=10.0.0.21；`COS_*`（见 1.6）；`CDN_AUTH_KEY`；`ADMIN_*` | [video-admin-service README](../backend/video-admin-service/README.md#docker-部署prod) |
-| 3 | recommend 机 10.0.0.13 | video-recommend-service | `backend/video-recommend-service` | `mini-spread-recommend` | 8083 | `MYSQL_HOST`=10.0.0.21；`REDIS_HOST`=10.0.0.22；`USER_AUTH_SECRET`；`CDN_AUTH_KEY`；`RECOMMEND_VALID_CATES`；`RECOMMEND_RATE_LIMIT_*` | [video-recommend-service README](../backend/video-recommend-service/README.md#docker-部署prod) |
-| 4 | log 机 10.0.0.14 | log-service | `backend/log-service` | `mini-spread-log` | 8084 | `MYSQL_HOST`=10.0.0.21；`REDIS_HOST`=10.0.0.22 | [log-service README](../backend/log-service/README.md#docker-部署prod) |
-| 5 | job 机 10.0.0.15 | job-service | `backend/job-service` | `mini-spread-job` | 无（不发布） | `MYSQL_HOST`=10.0.0.21；`REDIS_HOST`=10.0.0.22 | [job-service README](../backend/job-service/README.md#docker-部署prod) |
-| 6 | admin-web 机 10.0.0.16 | admin-web | `frontends/video-admin-web` | `mini-spread-admin-web` | 8086 | **无 `.env`** | [video-admin-web README](../frontends/video-admin-web/README.md#docker-部署prod) |
+| 1 | RabbitMQ 机 10.0.0.23 | RabbitMQ | `deploy/rabbitmq` | `mini-spread-mq` | 5672/15672 | `MQ_USERNAME`/`MQ_PASSWORD`（须与 log 机 `.env` 一致） | [deploy/rabbitmq README](../deploy/rabbitmq/README.md#部署) |
+| 2 | user 机 10.0.0.11 | user-service | `backend/user-service` | `mini-spread-user` | 8081 | `MYSQL_HOST`=10.0.0.21；`WECHAT_APPID`/`WECHAT_SECRET`；`USER_AUTH_SECRET` | [user-service README](../backend/user-service/README.md#docker-部署prod) |
+| 3 | admin 机 10.0.0.12 | video-admin-service | `backend/video-admin-service` | `mini-spread-admin` | 8082 | `MYSQL_HOST`=10.0.0.21；`COS_*`（见 1.6）；`CDN_AUTH_KEY`；`ADMIN_*` | [video-admin-service README](../backend/video-admin-service/README.md#docker-部署prod) |
+| 4 | recommend 机 10.0.0.13 | video-recommend-service | `backend/video-recommend-service` | `mini-spread-recommend` | 8083 | `MYSQL_HOST`=10.0.0.21；`REDIS_HOST`=10.0.0.22；`USER_AUTH_SECRET`；`CDN_AUTH_KEY`；`RECOMMEND_VALID_CATES`；`RECOMMEND_RATE_LIMIT_*` | [video-recommend-service README](../backend/video-recommend-service/README.md#docker-部署prod) |
+| 5 | log 机 10.0.0.14 | log-service | `backend/log-service` | `mini-spread-log` | 8084 | `MYSQL_HOST`=10.0.0.21；`REDIS_HOST`=10.0.0.22；`MQ_HOST`=10.0.0.23 | [log-service README](../backend/log-service/README.md#docker-部署prod) |
+| 6 | job 机 10.0.0.15 | job-service | `backend/job-service` | `mini-spread-job` | 无（不发布） | `MYSQL_HOST`=10.0.0.21；`REDIS_HOST`=10.0.0.22 | [job-service README](../backend/job-service/README.md#docker-部署prod) |
+| 7 | admin-web 机 10.0.0.16 | admin-web | `frontends/video-admin-web` | `mini-spread-admin-web` | 8086 | **无 `.env`** | [video-admin-web README](../frontends/video-admin-web/README.md#docker-部署prod) |
 
 单元通用流程（以 user 机为例）：
 
@@ -401,7 +425,7 @@ docker compose -p mini-spread-user up -d --build
 
 ### 2.2.3 Nginx 入口机
 
-上面 6 台全部部署完成后，**最后**部署入口机。完整说明见 [deploy/nginx/README.md](../deploy/nginx/README.md#docker-部署prod)。
+上面 7 台全部部署完成后，**最后**部署入口机。完整说明见 [deploy/nginx/README.md](../deploy/nginx/README.md#docker-部署prod)。
 
 ```bash
 cd /opt/mini-spread/deploy/nginx
@@ -462,6 +486,31 @@ docker compose -p mini-spread-user restart             # 仅 .env 变更：重�
 
 各单元的具体命令与日志查看见其 README 的「更新重启」「日志/状态」节。
 
+## 2.5 日志查看与筛选
+
+各服务只写 stdout（统一 logback 纯文本，无 ANSI 彩色），由 Docker json-file 驱动落盘（compose 已配 50MB×3 轮转，文件在 `/var/lib/docker/containers/<容器ID>/<容器ID>-json.log`，一般无需直接碰文件）：
+
+```bash
+docker logs -f <容器名>                                       # 实时跟随
+docker logs --tail 200 <容器名> 2>&1 | grep -E "ERROR|WARN"     # 最近 200 行筛选错误/警告
+docker logs --since 30m <容器名> 2>&1 | grep -E "ERROR|WARN"    # 近 30 分钟筛选
+docker inspect -f '{{.LogPath}}' <容器名>                       # 查该容器日志文件路径
+```
+
+| 单元 | 容器名（container_name） |
+|---|---|
+| user-service | `mini-spread-user` |
+| video-admin-service | `mini-spread-admin` |
+| video-recommend-service | `mini-spread-recommend` |
+| log-service | `mini-spread-log` |
+| job-service | `mini-spread-job` |
+| admin-web | `mini-spread-admin-web` |
+| Nginx | `mini-spread-nginx` |
+| RabbitMQ | `mini-spread-mq` |
+
+- 日志级别大写（ERROR/WARN），grep 无转义符干扰；也可在单元目录 `docker compose -p <项目名> logs -f`。
+- 排查顺序：先看单元自身容器日志，再看入口机 Nginx 日志确认反代是否打到正确上游。
+
 ---
 
 ## 附：本地开发环境
@@ -473,6 +522,7 @@ docker compose -p mini-spread-user restart             # 仅 .env 变更：重�
 | 后端启动 | mvn 直跑（dev profile） | docker compose（prod profile） |
 | Profile | `dev`：默认值齐全，开箱可启动 | `prod`：无默认值，全部强制环境变量 |
 | MySQL / Redis | 本机 Homebrew，localhost，root/root 无密码 | apt 裸装，强密码，仅内网 IP 可访 |
+| RabbitMQ | 本机 Homebrew（localhost:5672，guest/guest） | deploy/rabbitmq 单元（单机同机 / 多机第 10 台）；5672 仅 log-service 机内网 IP 可访 |
 | COS | 开发 Bucket | 生产 Bucket |
 | SSL | 自签名证书（`deploy/nginx/ssl/`，切勿提交） | 真实证书；推荐腾讯云 CDN 做 HTTPS 终止，源站只留 80 |
 | 管理后台 | `npm run dev`（5173，代理 localhost:8082） | 独立容器（node 构建 → nginx 托管），8086 |
@@ -525,7 +575,9 @@ docker compose -p mini-spread-user restart             # 仅 .env 变更：重�
 | 服务独立 | 5 个服务无互调，各自启动不依赖其他服务；跨机协调仍只靠共享 MySQL/Redis |
 | 共享数据库 | 同一 MySQL 各管各表；recommend 只读 t_video_info + t_video_stat |
 | 计数最终一致 | job-service 每 5 分钟聚合，有 5 分钟延迟 |
-| Redis 降级 | recommend 读取失败降级为空集（不阻塞推荐）；log-service 曝光写入失败仅告警 |
+| Redis 降级 | recommend 读取失败降级为空集（不阻塞推荐）；log-service 曝光写入失败仅告警、不影响 ACK |
+| 上报链路 | 行为日志经 RabbitMQ 队列 `log.report`（log-service 独占生产/消费）；produce/consume 失败重试 1 次（`LOG_RETRY_TIMES`，共 2 次尝试）后丢弃 + error 日志（日志允许少量丢失，可观测性靠日志） |
+| MQ 迁移预案 | 可迁腾讯云 TDMQ RabbitMQ 版（兼容 AMQP 协议）：换 log-service 的 `spring.rabbitmq.*` 地址与账号即可，`LogMessageProducer` 接口隔离、业务代码零改动 |
 | 认证范围 | 管理端 `/api/admin/**` 需 JWT（24h，登录失败 HTTP 401）；小程序 `/api/video/**` 需 token（缺/坏/过期 → HTTP 401）；`/api/user/login` 免鉴权；`/api/log/**` 不鉴权仅解析身份 |
 | 上报链路不设防 | `/api/log/**` 不验签不验过期，伪造上报（刷播放数/污染曝光 ZSet）属接受风险；防身份伪造只覆盖读取路径 |
 | COS 安全 | Bucket 私有读写，CDN 回源鉴权，下发 URL TypeD 签名（`CDN_AUTH_KEY` 空则 admin/recommend 启动失败） |

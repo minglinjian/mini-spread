@@ -24,4 +24,9 @@ services:
       WECHAT_CONNECT_TIMEOUT: ${WECHAT_CONNECT_TIMEOUT:-3000}
       WECHAT_READ_TIMEOUT: ${WECHAT_READ_TIMEOUT:-5000}
       USER_AUTH_SECRET: ${USER_AUTH_SECRET}
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"    # 单文件 50MB 轮转（防日志膨胀占满磁盘）
+        max-file: "3"
     restart: unless-stopped

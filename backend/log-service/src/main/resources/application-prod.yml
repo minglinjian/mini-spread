@@ -20,10 +20,23 @@ spring:
         max-active: 8
         max-idle: 8
         min-idle: 0
+  # RabbitMQ（上报消息队列；Boot 2.7 前缀 spring.rabbitmq）
+  rabbitmq:
+    host: ${MQ_HOST}
+    port: ${MQ_PORT}
+    username: ${MQ_USERNAME}
+    password: ${MQ_PASSWORD}
+    virtual-host: ${MQ_VHOST}
+    template:
+      retry:
+        enabled: false   # 关闭 RabbitTemplate 内置重试，统一走 mini-spread.log.retry-times
 
-# 曝光索引（推荐侧去重用，上报时实时写入）
+# 曝光索引（推荐侧去重用，消费端批量写入）
 mini-spread:
   log:
+    retry-times: ${LOG_RETRY_TIMES:1}
+    batch-size: ${MQ_BATCH_SIZE:500}              # 攒批条数（Java 侧容器工厂消费）
+    batch-timeout-ms: ${MQ_BATCH_TIMEOUT_MS:2000} # 攒批超时毫秒（Java 侧容器工厂消费）
     exposure:
       max-size: 500
       ttl-seconds: 604800

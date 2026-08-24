@@ -20,10 +20,23 @@ spring:
         max-active: 8
         max-idle: 8
         min-idle: 0
+  # RabbitMQ（本地 brew 装: brew install rabbitmq && brew services start rabbitmq）
+  rabbitmq:
+    host: ${MQ_HOST:localhost}
+    port: ${MQ_PORT:5672}
+    username: ${MQ_USERNAME:guest}
+    password: ${MQ_PASSWORD:guest}
+    virtual-host: ${MQ_VHOST:/}
+    template:
+      retry:
+        enabled: false
 
-# 曝光索引（推荐侧去重用，上报时实时写入）
+# 曝光索引（推荐侧去重用，消费端批量写入）
 mini-spread:
   log:
+    retry-times: ${LOG_RETRY_TIMES:1}
+    batch-size: ${MQ_BATCH_SIZE:500}              # 攒批条数（Java 侧容器工厂消费）
+    batch-timeout-ms: ${MQ_BATCH_TIMEOUT_MS:2000} # 攒批超时毫秒（Java 侧容器工厂消费）
     exposure:
       max-size: 500
       ttl-seconds: 604800

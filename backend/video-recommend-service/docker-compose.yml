@@ -29,4 +29,9 @@ services:
       RECOMMEND_RATE_LIMIT_GLOBAL_QPS: ${RECOMMEND_RATE_LIMIT_GLOBAL_QPS}
       RECOMMEND_RATE_LIMIT_USER_QPS: ${RECOMMEND_RATE_LIMIT_USER_QPS}
       RECOMMEND_RATE_LIMIT_VISITOR_QPS: ${RECOMMEND_RATE_LIMIT_VISITOR_QPS}
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"    # 单文件 50MB 轮转（防日志膨胀占满磁盘）
+        max-file: "3"
     restart: unless-stopped

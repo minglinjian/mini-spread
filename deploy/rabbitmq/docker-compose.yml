@@ -1,0 +1,27 @@
+# ============================================================
+# RabbitMQ 消息队列 — 独立部署单元
+# 启动: docker compose -p mini-spread-mq up -d
+# 单机形态与服务同机；多机形态独占第 10 台 CVM
+# ============================================================
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: mini-spread-mq
+    ports:
+      - "5672:5672"     # AMQP（多机形态安全组仅放行 log-service 机内网 IP）
+      - "15672:15672"   # 管理页（多机形态安全组仅运维 IP）
+    environment:
+      TZ: Asia/Shanghai
+      RABBITMQ_DEFAULT_USER: ${MQ_USERNAME}
+      RABBITMQ_DEFAULT_PASS: ${MQ_PASSWORD}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"    # 单文件 50MB 轮转（防日志膨胀占满磁盘）
+        max-file: "3"
+    restart: unless-stopped
+
+volumes:
+  rabbitmq-data:

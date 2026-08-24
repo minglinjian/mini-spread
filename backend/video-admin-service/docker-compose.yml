@@ -28,4 +28,9 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       ADMIN_AUTH_SECRET: ${ADMIN_AUTH_SECRET}
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"    # 单文件 50MB 轮转（防日志膨胀占满磁盘）
+        max-file: "3"
     restart: unless-stopped

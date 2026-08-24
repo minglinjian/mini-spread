@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 mini-spread：面向生产上线的短视频信息流应用。C 端为微信小程序（feed 流），B 端为 PC Web 视频管理后台。后端为 5 个独立 Spring Boot 微服务，**服务间没有任何 HTTP 调用**，全部通过共享 MySQL（各服务各管各表）+ 共享 Redis（约定 key）协调。视频/封面文件存腾讯云 COS（私有桶 + CDN 回源鉴权），客户端经预签名 URL 直传，文件永不经过 CVM；后端下发 CDN URL 带腾讯云 TypeD 鉴权签名（`CdnUrlSigner`，密钥 `CDN_AUTH_KEY`，空则 admin/recommend 启动失败）。
 
-生产部署共 7 个 Docker Compose 部署单元（5 服务 + admin-web + Nginx），有两种形态，**代码与 compose 文件完全相同，差异只在 `.env` 的 IP 填法**：**单机**（7 单元 + MySQL/Redis 全落 1 台 CVM，服务 `.env` 的 `MYSQL_HOST`/`REDIS_HOST` 填本机内网 IP、Nginx `UPSTREAM_*` 填 127.0.0.1）与**多机**（一单元一台共 9 台，同地域同 VPC 内网互通，MySQL/Redis 各独立一台裸装）。两种形态下 Nginx 都是唯一对外入口。完整手册见 `docs/design.md` 第 1～2 章。
+生产部署共 8 个 Docker Compose 部署单元（5 服务 + admin-web + Nginx + RabbitMQ），有两种形态，**代码与 compose 文件完全相同，差异只在 `.env` 的 IP 填法**：**单机**（8 单元 + MySQL/Redis 全落 1 台 CVM，服务 `.env` 的 `MYSQL_HOST`/`REDIS_HOST`/`MQ_HOST`（log-service）填本机内网 IP、Nginx `UPSTREAM_*` 填 127.0.0.1）与**多机**（一单元一台共 10 台，同地域同 VPC 内网互通，MySQL/Redis 各独立一台裸装、RabbitMQ 为第 10 台独占）。两种形态下 Nginx 都是唯一对外入口。完整手册见 `docs/design.md` 第 1～2 章。
 
 ## 目录结构
 
@@ -17,6 +17,7 @@ mini-spread：面向生产上线的短视频信息流应用。C 端为微信小�
 | `frontends/wechat-app/` | 微信小程序（原生，无 npm 构建） |
 | `frontends/video-admin-web/` | 管理后台（React 19 + Vite 8 + TS + Ant Design 6） |
 | `deploy/nginx/` | Nginx 独立部署单元（host 网络，唯一对外入口，按 `/api/<域>/*` 前缀反代各服务机内网 IP） |
+| `deploy/rabbitmq/` | RabbitMQ 独立部署单元（compose 项目名 `mini-spread-mq`，镜像 rabbitmq:3.13-management，队列 `log.report` 由 log-service 声明） |
 | `backend/<service>/docker-compose.yml` + `.env.example` | 各服务独立部署单元（compose 项目名 `mini-spread-<域>`，可同机共存或各占一台 CVM，job-service 不发布端口） |
 | `backend/minispread-common/` | 公共模块：CdnUrlSigner / RedisConfig / 统一 logback-spring.xml（版本固定 1.0.0） |
 | `scripts/` | sync-common.sh（公共 jar 构建分发） |
@@ -30,7 +31,7 @@ mini-spread：面向生产上线的短视频信息流应用。C 端为微信小�
 | user-service | 8081 | 微信登录（code → jscode2session → `t_user`） |
 | video-admin-service | 8082 | 视频 CRUD/上下架 + COS 预签名直传 + 管理端 JWT 认证（拦截 `/api/admin/**`，仅放行 login） |
 | video-recommend-service | 8083 | 推荐 feed（召回 + 去重 + 补全） |
-| log-service | 8084 | 行为日志落库 + 曝光 ZSet 实时写入 |
+| log-service | 8084 | 行为日志接收入队 + 攒批消费落库（500 条/2 秒）+ 曝光 ZSet 批量写 |
 | job-service | 8085 | **无 HTTP 接口**（`web-application-type: none`），定时聚合计数 + 重建热门缓存 |
 
 - Nginx 路由：`/api/user/*`→:8081、`/api/admin/*`→:8082、`/api/video/*`→:8083、`/api/log/*`→:8084、`/admin/`→:8086。反代目标由入口机 `.env` 的 `UPSTREAM_*` 注入 nginx.conf 模板（单机填 127.0.0.1，多机填各服务机内网 IP）。
@@ -40,7 +41,7 @@ mini-spread：面向生产上线的短视频信息流应用。C 端为微信小�
 
 ### 后端（本地 mvn 直跑，日常开发）
 
-前置：本地 MySQL 8 / Redis 7 + 导入 `backend/data/schema.sql`（命令见 backend/data/README.md；localhost、root/root、Redis 无密码）；首次或公共模块变更后先 `cd backend/minispread-common && mvn -s settings.xml install`。
+前置：本地 MySQL 8 / Redis 7 + RabbitMQ（`brew install rabbitmq && brew services start rabbitmq`，log-service 上报链路用）+ 导入 `backend/data/schema.sql`（命令见 backend/data/README.md；localhost、root/root、Redis 无密码）；首次或公共模块变更后先 `cd backend/minispread-common && mvn -s settings.xml install`。
 
 ```bash
 cd backend/<service>
@@ -48,13 +49,13 @@ SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run
 ```
 
 - 无 mvnw wrapper，用系统 Maven；`-s settings.xml` 指向各服务目录下的阿里云镜像配置（Docker 构建阶段自动复制，直跑需手动指定）。
-- dev profile（`application-dev.yml`）自带默认值：MySQL `localhost:3306/mini_spread`（root/root）、Redis `localhost:6379`、端口 8081~8085 固定、SQL 日志输出。
+- dev profile（`application-dev.yml`）自带默认值：MySQL `localhost:3306/mini_spread`（root/root）、Redis `localhost:6379`、RabbitMQ `localhost:5672`（guest/guest，log-service）、端口 8081~8085 固定、SQL 日志输出。
 - dev profile 下仍无默认值的配置（默认空串），需在 shell 中先导出：`WECHAT_SECRET`（user-service 登录必需）、`COS_SECRET_ID` / `COS_SECRET_KEY` / `COS_BUCKET` / `COS_CDN_DOMAIN`（video-admin-service 上传必需）、`CDN_AUTH_KEY`（admin/recommend 两服务启动必需，CDN TypeD 鉴权密钥，空 = 启动失败）、`RECOMMEND_VALID_CATES`（video-recommend-service 推荐必需，空 = 拦截全部返回空列表）。
 - 直跑时管理后台 `npm run dev` 的代理（→localhost:8082）正对应此模式。
 
 ### 后端（Docker 部署，prod）
 
-**完整手册见 `docs/design.md`**：第 1 章环境准备（机器规划/安全组/Docker/MySQL/Redis/COS+CDN/域名证书），第 2 章部署（2.1 单机、2.2 多机，各含公共包 → 各服务 → Nginx → 验证）。各服务 README「Docker 部署（prod）」有本单元分步命令与 `.env` 单机/多机差异表。通用流程（以 user-service 为例）：
+**完整手册见 `docs/design.md`**：第 1 章环境准备（机器规划/安全组/Docker/MySQL/Redis/RabbitMQ/COS+CDN/域名证书），第 2 章部署（2.1 单机、2.2 多机，各含 RabbitMQ → 公共包 → 各服务 → Nginx → 验证）。各服务 README「Docker 部署（prod）」有本单元分步命令与 `.env` 单机/多机差异表。通用流程（以 user-service 为例）：
 
 ```bash
 # 1. 装 Docker（JDK/Maven/Node 都不需要，容器内构建）
@@ -72,11 +73,11 @@ docker compose -p mini-spread-user up -d --build
 ```
 
 - **单机形态的坑**：服务容器跑 bridge 网络，`MYSQL_HOST`/`REDIS_HOST` 必须填**本机内网 IP**（容器内 127.0.0.1 指向容器自己）；而 Nginx 用 host 网络，其 `UPSTREAM_*` 反而要填 **127.0.0.1**。
-- 部署顺序：公共包（必须早于 `compose build`，`lib/` 不进 git）→ 5 服务 + admin-web（彼此无依赖，顺序任意）→ Nginx（最后，上游须先在）。
+- 部署顺序：RabbitMQ（`deploy/rabbitmq`，早于 log-service；log-service 有重试+丢弃兜底，MQ 未就绪不会挂）→ 公共包（必须早于 `compose build`，`lib/` 不进 git）→ 5 服务 + admin-web（彼此无依赖，顺序任意）→ Nginx（最后，上游须先在）。
 - 更新重启：`git pull` →（公共 jar 变更时 `sync-common.sh`）→ 单元目录 `docker compose -p <项目名> up -d --build`；日志/状态：`docker compose -p <项目名> ps` / `logs -f`。
 - compose 自动读取单元目录内 `.env`；`SPRING_PROFILES_ACTIVE` 默认 `prod`，`application-prod.yml` 无默认值、全部强制环境变量。
 - 本地自签证书：`mkdir -p deploy/nginx/ssl && openssl req -x509 -newkey rsa:2048 -keyout deploy/nginx/ssl/api.example.com.key -out deploy/nginx/ssl/api.example.com.pem -days 3650 -nodes -subj "/CN=api.example.com"`（切勿提交）。
-- MySQL 8 / Redis 7 不在 compose 内，裸装（单机与服务同机，多机各独立一台）。
+- RabbitMQ 在 compose 内（`deploy/rabbitmq` 单元，镜像 rabbitmq:3.13-management，单机与服务同机、多机第 10 台独占）；MySQL 8 / Redis 7 不在 compose 内，裸装（单机与服务同机，多机各独立一台）。
 
 ### 管理后台 frontends/video-admin-web
 
@@ -100,6 +101,7 @@ Node.js ≥ 20.19（Vite 8 要求）。
 | 后端启动 | mvn 直跑（dev profile） | docker compose（prod profile） |
 | Profile | `dev`：默认值齐全，开箱可启动 | `prod`：无默认值，全部强制环境变量 |
 | MySQL / Redis | 本机（Homebrew，localhost） | 裸装（apt，强密码）；多机形态 3306/6379 仅各服务机内网 IP 可访 |
+| RabbitMQ | 本机 Homebrew（localhost:5672，guest/guest） | `deploy/rabbitmq` 单元（单机同机 / 多机第 10 台）；5672 仅 log-service 机内网 IP 可访 |
 | COS | 开发 Bucket（凭证填 `.env` / shell 环境变量） | 生产 Bucket |
 | SSL | 自签名证书（`deploy/nginx/ssl`，切勿提交） | 真实证书；推荐腾讯云 CDN 做 HTTPS 终止，源站 Nginx 只留 80 |
 | 管理后台 | `npm run dev`（5173，代理 localhost:8082） | 独立容器（node 构建 → nginx 托管），8086，Nginx `/admin/` 反代；宿主机无需 Node |
@@ -115,16 +117,17 @@ Node.js ≥ 20.19（Vite 8 要求）。
 |---|---|---|---|
 | `video:popular` | job-service | recommend | 热门 top100 ZSet，score=播放数 |
 | `video:feature:{video_id}` | job-service | recommend | 视频特征 String(JSON: cate/keyword)，只写 status=1，每 10 分钟重写，TTL 7 天 |
-| `user:exposure:{uid}` / `visitor:exposure:{vid}` | log-service | recommend | 曝光去重 ZSet（上限 500，TTL 7 天） |
+| `user:exposure:{uid}` / `visitor:exposure:{vid}` | log-service（消费端批量写） | recommend | 曝光去重 ZSet（上限 500，TTL 7 天；最长 ~2 秒延迟） |
 | `user:history:{uid}` / `visitor:history:{vid}` | recommend | recommend | 下发去重 ZSet（上限 200，TTL 30 分钟） |
 
 - 有 userId 用 `user:` key，否则用 `visitor:` key；同一事件只写一个 key。
+- RabbitMQ：队列 `log.report`（durable，log-service 启动时声明），log-service 独占生产/消费，行为上报经它攒批后落库。
 - 共享表：`t_user`（user-service）、`t_video_info`（admin-service 写入 / recommend 只读）+ `t_video_stat`（job-service 写入 / recommend 只读）、`t_login_log` / `t_video_action_log` / `t_share_log` / `t_share_click_log`（log-service）。
 - job-service 默认每 5 分钟（`job.aggregate.interval-ms` 可配置）对 `t_video_action_log` **全量重算**计数 → upsert `t_video_stat` → JOIN `t_video_info` 重建 `video:popular`。
 
 ### 两条核心数据流
 
-- **C 端**：小程序 `wx.login` → user-service 调微信 `jscode2session` → 落 `t_user`；推荐 feed 召回**只读 Redis**（`video:popular`），特征过滤读 `video:feature:{id}`（cate 白名单 `valid-cates`，fail-closed），MySQL 只做补全；行为上报 log-service 落库 → job-service 聚合 → 热门池。
+- **C 端**：小程序 `wx.login` → user-service 调微信 `jscode2session` → 落 `t_user`；推荐 feed 召回**只读 Redis**（`video:popular`），特征过滤读 `video:feature:{id}`（cate 白名单 `valid-cates`，fail-closed），MySQL 只做补全；行为上报 log-service 入 RabbitMQ 队列 → 消费端攒批（500 条/2 秒）落库 + 曝光 ZSet 批量写 → job-service 聚合 → 热门池。
 - **B 端**：JWT 登录 → `prepare-upload` 拿 COS 预签名 PUT URL（10 分钟有效）→ 浏览器直传 COS → `save` 写 `t_video_info`（status=0 未上架，人工审核后发布）。
 
 ## 开发约定
@@ -156,7 +159,8 @@ Node.js ≥ 20.19（Vite 8 要求）。
 - `t_video_info.status`：1 已发布 / 0 未上架（上传默认 0，人工审核后手动发布；下架即置 0）；动作枚举 `exposure/play/click`（另有 `login` 用于登录日志表；`share` 已废弃无生产者，枚举保留仅兼容历史数据）。
 - 管理后台：JWT 24h 过期、单管理员账号（来自 `.env`）；批量上传 CSV 为 UTF-8/逗号分隔/无表头/6 列（标题,分类,关键词,标签,封面,视频），COS 上传成功后才写库、失败清理已传对象（防孤儿文件）；cate 为分类 ID（离线映射，后端不做校验）；视频 ≤100MB、封面 ≤5MB（Nginx `client_max_body_size 100m`）。
 - 小程序端：visitorId 由后端生成（SecureRandom，BASE62 12 位，visitor token 的 sub）；客户端 Storage 只存 token，身份按需从 payload 解码；请求统一走 `utils/api.js`（自动附带 Bearer token，401 静默重登后重试一次）。
+- 日志上报链路：经 RabbitMQ 队列 `log.report`（log-service 独占生产/消费，攒批 500 条/2 秒）；produce/consume 失败重试 1 次（`LOG_RETRY_TIMES`，共 2 次尝试）后丢弃 + error 日志（日志允许少量丢失，可观测性靠日志）；曝光去重 ZSet 由消费端批量写，最长 ~2 秒延迟（快速翻页时可能出现重复视频）。
 
 ### 现状
 
-- 仅 `minispread-common` 的 CdnUrlSigner 有 JUnit 5 单元测试（全库首个）；5 个服务侧仍无测试（Docker 构建 `-DskipTests`）。服务侧新增测试属于引入新实践，先与用户确认。
+- `minispread-common` 的 CdnUrlSigner 有 JUnit 5 单元测试（全库首个）；log-service 现有 4 个纯逻辑层 JUnit 5 测试类（mq 包 LogMessageFactoryTest / RabbitMqLogProducerTest / LogMessageGrouperTest，redis 包 ExposureRedisGroupTest，共 21 个测试，本地 `mvn test` 运行）；其余服务侧（user / video-admin / video-recommend / job）仍无测试，Docker 构建保持 `-DskipTests`。服务侧新增测试属于引入新实践，先与用户确认。
