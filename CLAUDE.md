@@ -32,7 +32,7 @@ mini-spread：面向生产上线的短视频信息流应用。C 端为微信小�
 | video-admin-service | 8082 | 视频 CRUD/上下架 + COS 预签名直传 + 管理端 JWT 认证（拦截 `/api/admin/**`，仅放行 login） |
 | video-recommend-service | 8083 | 推荐 feed（召回 + 去重 + 补全） |
 | log-service | 8084 | 行为日志接收入队 + 攒批消费落库（500 条/2 秒）+ 曝光 ZSet 批量写 |
-| job-service | 8085 | **无 HTTP 接口**（`web-application-type: none`），定时聚合计数 + 重建热门缓存 |
+| job-service | 8085 | **无 HTTP 接口**（`web-application-type: none`），定时聚合计数（与召回解耦）+ 召回缓存模块化重建（热门/新视频，独立调度，配置块删留启停） |
 
 - Nginx 路由（双域名）：小程序 API 域名 `api.*` 承载 `/api/user/*`→:8081、`/api/video/*`→:8083、`/api/log/*`→:8084；管理后台域名 `admin.*` 同源承载 `/api/admin/*`→:8082 与 `/`→:8086（前端相对路径 `/api`，无跨域）。反代目标由入口机 `.env` 的 `UPSTREAM_*` 注入 nginx.conf 模板（单机填 127.0.0.1，多机填各服务机内网 IP）。
 - 端口：本地 mvn 直跑时各端口直连宿主机（8081~8085）；生产各服务端口绑 0.0.0.0（job-service 不发布），多机形态安全组仅放行入口机内网 IP，唯一对外入口是 host 网络的 Nginx 80/443。
@@ -115,7 +115,8 @@ Node.js ≥ 20.19（Vite 8 要求）。
 
 | Redis Key | 写入方 | 读取方 | 说明 |
 |---|---|---|---|
-| `video:popular` | job-service | recommend | 热门 top100 ZSet，score=播放数 |
+| `video:popular` | job-service（PopularRecallJob） | recommend | 热门 ZSet，score=播放数；status=1 且 stat 30 天内活跃，默认 top100（窗口/条数/间隔可配） |
+| `video:new` | job-service（NewRecallJob） | recommend | 新视频 ZSet，score=修改时间毫秒；status=1 且 7 天内修改，默认 top200（窗口/条数/间隔可配） |
 | `video:feature:{video_id}` | job-service | recommend | 视频特征 String(JSON: cate/keyword)，只写 status=1，每 10 分钟重写，TTL 7 天 |
 | `user:exposure:{uid}` / `visitor:exposure:{vid}` | log-service（消费端批量写） | recommend | 曝光去重 ZSet（上限 500，TTL 7 天；最长 ~2 秒延迟） |
 | `user:history:{uid}` / `visitor:history:{vid}` | recommend | recommend | 下发去重 ZSet（上限 200，TTL 30 分钟） |
@@ -123,11 +124,11 @@ Node.js ≥ 20.19（Vite 8 要求）。
 - 有 userId 用 `user:` key，否则用 `visitor:` key；同一事件只写一个 key。
 - RabbitMQ：队列 `log.report`（durable，log-service 启动时声明），log-service 独占生产/消费，行为上报经它攒批后落库。
 - 共享表：`t_user`（user-service）、`t_video_info`（admin-service 写入 / recommend 只读）+ `t_video_stat`（job-service 写入 / recommend 只读）、`t_login_log` / `t_video_action_log` / `t_share_log` / `t_share_click_log`（log-service）。
-- job-service 默认每 5 分钟（`job.aggregate.interval-ms` 可配置）对 `t_video_action_log` **全量重算**计数 → upsert `t_video_stat` → JOIN `t_video_info` 重建 `video:popular`。
+- job-service 默认每 5 分钟（`job.aggregate.interval-ms` 可配置）对 `t_video_action_log` **全量重算**计数 → upsert `t_video_stat`；召回缓存由各召回模块独立调度重建（`PopularRecallJob` → `video:popular`，`NewRecallJob` → `video:new`，`job.recall.*` 配置块删留启停）。
 
 ### 两条核心数据流
 
-- **C 端**：小程序 `wx.login` → user-service 调微信 `jscode2session` → 落 `t_user`；推荐 feed 召回**只读 Redis**（`video:popular`），特征过滤读 `video:feature:{id}`（cate 白名单 `valid-cates`，fail-closed），MySQL 只做补全；行为上报 log-service 入 RabbitMQ 队列 → 消费端攒批（500 条/2 秒）落库 + 曝光 ZSet 批量写 → job-service 聚合 → 热门池。
+- **C 端**：小程序 `wx.login` → user-service 调微信 `jscode2session` → 落 `t_user`；推荐 feed 召回**只读 Redis**（多路策略按配置合并：`video:new` + `video:popular`），特征过滤读 `video:feature:{id}`（cate 白名单 `valid-cates`，fail-closed），MySQL 只做补全；行为上报 log-service 入 RabbitMQ 队列 → 消费端攒批（500 条/2 秒）落库 + 曝光 ZSet 批量写 → job-service 聚合 → 各召回模块独立调度重建召回池。
 - **B 端**：JWT 登录 → `prepare-upload` 拿 COS 预签名 PUT URL（10 分钟有效）→ 浏览器直传 COS → `save` 写 `t_video_info`（status=0 未上架，人工审核后发布）。
 
 ## 开发约定
@@ -163,4 +164,4 @@ Node.js ≥ 20.19（Vite 8 要求）。
 
 ### 现状
 
-- `minispread-common` 的 CdnUrlSigner 有 JUnit 5 单元测试（全库首个）；log-service 现有 4 个纯逻辑层 JUnit 5 测试类（mq 包 LogMessageFactoryTest / RabbitMqLogProducerTest / LogMessageGrouperTest，redis 包 ExposureRedisGroupTest，共 21 个测试，本地 `mvn test` 运行）；其余服务侧（user / video-admin / video-recommend / job）仍无测试，Docker 构建保持 `-DskipTests`。服务侧新增测试属于引入新实践，先与用户确认。
+- `minispread-common` 的 CdnUrlSigner 有 JUnit 5 单元测试（全库首个）；log-service 现有 4 个纯逻辑层 JUnit 5 测试类（mq 包 LogMessageFactoryTest / RabbitMqLogProducerTest / LogMessageGrouperTest，redis 包 ExposureRedisGroupTest，共 21 个测试）；video-recommend-service 现有 2 个召回纯逻辑测试类（recall 包 NewRecallStrategyTest / RecallManagerTest，2026-08 召回模块化引入）；其余服务侧（user / video-admin / job）仍无测试，Docker 构建保持 `-DskipTests`。服务侧新增测试属于引入新实践，先与用户确认。

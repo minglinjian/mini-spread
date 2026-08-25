@@ -31,7 +31,7 @@
 
 ```
 步骤① 召回（只读 Redis，禁止读 MySQL）
-  a. RecallManager 按配置顺序执行召回策略（当前仅 PopularRecallStrategy: ZREVRANGE video:popular）→ 合并去重
+  a. RecallManager 按配置顺序执行召回策略（new: ZREVRANGE video:new 优先 + popular: ZREVRANGE video:popular）→ 合并去重
   b. 并发读取 4 份去重 ZSet（user/visitor × exposure/history，CompletableFuture）→ 合并为 history 集合
   c. 用 history 过滤候选（曝光过/下发过的不再出）
 步骤①.5 特征过滤（只读 Redis）
@@ -58,7 +58,8 @@
 
 | Redis Key | 读写 | 说明 |
 |---|---|---|
-| `video:popular` | 读 | 热门 top100 ZSet（job-service 每 5 分钟重建） |
+| `video:popular` | 读 | 热门 ZSet（job-service PopularRecallJob 独立调度重建，默认 30 天窗口 top100） |
+| `video:new` | 读 | 新视频 ZSet，score=修改时间毫秒（job-service NewRecallJob 独立调度重建，默认 7 天窗口 top200） |
 | `video:feature:{videoId}` | 读 | 特征 JSON `{"cate":..,"keyword":..}`（job-service 写入，TTL 7 天） |
 | `user/visitor:exposure:{id}` | 读 | 曝光去重 ZSet（log-service 实时写入，容量 500，TTL 7 天） |
 | `user/visitor:history:{id}` | 写 | 下发去重 ZSet（容量 200，TTL 30 分钟） |
@@ -80,6 +81,8 @@ mini-spread:
     feature-batch-size: 100    # 特征缓存 MGET 分批大小
     recall:
       strategies:
+        - name: new             # 新内容召回（放 popular 前 = 新内容优先曝光）
+          size: 50
         - name: popular         # 策略名 = RecallStrategy.name()
           size: 100             # 该策略召回数量
   rate-limit:
@@ -103,7 +106,8 @@ config/RecallProperties  # 召回策略配置
 config/RateLimitInterceptor  # 限流拦截器（鉴权后）：全局+按身份两级固定窗口计数，超限 429
 config/RateLimitProperties   # 限流配置（mini-spread.rate-limit.*）
 cache/VideoCache         # 特征缓存分批 MGET
-recall/                  # RecallStrategy 接口 + PopularRecallStrategy + RecallManager
+recall/                  # RecallStrategy 接口 + ZSetRecallStrategy 基类
+                         #   + PopularRecallStrategy / NewRecallStrategy + RecallManager
 controller/RecommendController / service/RecommendServiceImpl
 ```
 

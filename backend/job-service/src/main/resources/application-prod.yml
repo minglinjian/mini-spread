@@ -23,10 +23,25 @@ spring:
         min-idle: 0
   main:
     web-application-type: none
+  # 4 个 @Scheduled 任务（统计/热门召回/新视频召回/特征缓存）并行调度，
+  # 避免某个任务 SQL 卡顿阻塞其余（默认单线程会排队）
+  task:
+    scheduling:
+      pool:
+        size: 4
 
 job:
   aggregate:
     interval-ms: 300000
+  recall:
+    popular:                   # 有块 = 启用；删块 = 停用（块内属性必须齐全）
+      interval-ms: 300000      # 热门召回重建间隔（毫秒，5 分钟）
+      window-days: 30          # 时间窗口: stat.updated_at ≥ now-30天
+      max-size: 100            # 召回条数
+    new:
+      interval-ms: 300000      # 新视频召回重建间隔（毫秒，独立可调）
+      window-days: 7           # 时间窗口: info.updated_at ≥ now-7天
+      max-size: 200            # 召回条数
   feature:
     interval-ms: 600000      # 视频特征缓存刷新间隔（毫秒，10 分钟）
     batch-size: 500          # keyset 分页每批条数

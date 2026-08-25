@@ -66,6 +66,13 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- 测试（JUnit 5 + Mockito + AssertJ，版本随 Boot 2.7.18 管理） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <!-- JWT -->
         <dependency>
             <groupId>io.jsonwebtoken</groupId>

@@ -76,7 +76,7 @@
 | 视频管理服务 | 8082 | 视频 CRUD/上下架、COS 预签名直传、批量上传、管理端 JWT 认证 | `t_video_info` | [backend/video-admin-service/README.md](../backend/video-admin-service/README.md) |
 | 视频推荐服务 | 8083 | 推荐 feed（召回只读 Redis + 特征过滤 + MySQL 补全）、曝光/下发去重、CDN 签名下发 | —（只读 t_video_info/t_video_stat） | [backend/video-recommend-service/README.md](../backend/video-recommend-service/README.md) |
 | 日志服务 | 8084 | 行为/分享/点击日志接收入队 + 攒批消费批量落库，曝光 ZSet 批量写 | `t_login_log` `t_video_action_log` `t_share_log` `t_share_click_log` | [backend/log-service/README.md](../backend/log-service/README.md) |
-| 定时任务服务 | 8085 | 无 HTTP：定时聚合计数 + 重建热门/特征缓存 | `t_video_stat` | [backend/job-service/README.md](../backend/job-service/README.md) |
+| 定时任务服务 | 8085 | 无 HTTP：定时聚合计数（与召回解耦）+ 召回缓存模块化重建（热门/新视频，独立调度、配置块删留启停）+ 特征缓存 | `t_video_stat` | [backend/job-service/README.md](../backend/job-service/README.md) |
 
 ## 服务间协调（共享 MySQL + Redis 约定 key）
 
@@ -84,7 +84,8 @@
 
 | Key | 写入方 | 读取方 | 说明 |
 |---|---|---|---|
-| `video:popular` | job-service | recommend | 热门 top100 ZSet，score=播放数（每 5 分钟重建） |
+| `video:popular` | job-service（PopularRecallJob，独立调度） | recommend | 热门 ZSet，score=播放数；status=1 且 stat 30 天内活跃，默认 top100（窗口/条数/间隔可配） |
+| `video:new` | job-service（NewRecallJob，独立调度） | recommend | 新视频 ZSet，score=修改时间毫秒；status=1 且 7 天内修改，默认 top200（窗口/条数/间隔可配） |
 | `video:feature:{video_id}` | job-service | recommend | 视频特征 String(JSON: cate/keyword)，只写 status=1，每 10 分钟重写，TTL 7 天 |
 | `user:exposure:{uid}` / `visitor:exposure:{vid}` | log-service（消费端 pipeline 批量写） | recommend | 曝光去重 ZSet（容量 500，TTL 7 天；最长 ~2 秒延迟） |
 | `user:history:{uid}` / `visitor:history:{vid}` | recommend | recommend | 下发去重 ZSet（容量 200，TTL 30 分钟） |
@@ -96,7 +97,7 @@
 
 ### 两条核心数据流
 
-**C 端**：小程序 `wx.login` → user-service 调微信 `jscode2session` → 落 `t_user`；推荐 feed 召回**只读 Redis**（`video:popular`），特征过滤读 `video:feature:{id}`（cate 白名单 `valid-cates`，fail-closed），MySQL 只做补全；行为上报 log-service 入 RabbitMQ 队列 → 消费端攒批（500 条/2 秒）落库 + 曝光 ZSet 批量写 → job-service 每 5 分钟聚合 → `t_video_stat` → 重建热门池。
+**C 端**：小程序 `wx.login` → user-service 调微信 `jscode2session` → 落 `t_user`；推荐 feed 召回**只读 Redis**（多路策略按配置合并：`video:new` + `video:popular`），特征过滤读 `video:feature:{id}`（cate 白名单 `valid-cates`，fail-closed），MySQL 只做补全；行为上报 log-service 入 RabbitMQ 队列 → 消费端攒批（500 条/2 秒）落库 + 曝光 ZSet 批量写 → job-service 每 5 分钟聚合 → `t_video_stat` → 各召回模块独立调度重建召回池。
 
 **B 端**：JWT 登录 → `prepare-upload` 拿 COS 预签名 PUT URL（10 分钟有效）→ 浏览器直传 COS → `save` 写 `t_video_info`（status=0 未上架，人工审核后手动发布）。
 
@@ -560,7 +561,7 @@ docker inspect -f '{{.LogPath}}' <容器名>                       # 查该容�
 ### 前置改动（启用前必须完成，均需确认后实施）
 
 1. **健康检查端点**：全库 5 个服务均无 actuator，K8s probe 无 HTTP 端点可探，TCP 探针会掩盖「JVM 活着但初始化失败」。需补轻量 `/health` 或引入 actuator（服务侧代码改动）。
-2. **job-service 更新策略**：RollingUpdate 的 Pod 重叠窗口会让两个 `@Scheduled` 实例同时跑，触发 [CountAggregateJob.java:107](../backend/job-service/src/main/java/com/minispread/job/schedule/CountAggregateJob.java#L107) 的「先 DEL 后 ZADD」竞态。Deployment 配 `strategy: Recreate`（一行 YAML，不改代码）。
+2. **job-service 更新策略**：RollingUpdate 的 Pod 重叠窗口会让两个 `@Scheduled` 实例同时跑，触发 [PopularRecallJob.java](../backend/job-service/src/main/java/com/minispread/job/recall/PopularRecallJob.java) / [NewRecallJob.java](../backend/job-service/src/main/java/com/minispread/job/recall/NewRecallJob.java) 的「先 DEL 后 ZADD」竞态。Deployment 配 `strategy: Recreate`（一行 YAML，不改代码）。
 3. **网络模式选 VPC-CNI**：Global Router 下 Pod 用 overlay IP，每次调度变动、云数据库安全组无法按 IP 白名单；VPC-CNI 让 Pod 直拿 VPC 内网 IP，安全组按子网段放行，与现有「按内网 IP 管控」心智一致。**建集群时就要选，事后迁移很痛。**
 
 ### 收益与代价
