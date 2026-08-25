@@ -38,9 +38,11 @@ mini-spread:
   recommend:
     history-max-size: 200        # 下发记录 ZSet 最大容量
     history-ttl-seconds: 1800    # 下发记录 ZSet TTL（秒，30 分钟）
+    history-timeout-ms: 300      # 去重数据并发读取整体超时（毫秒），超时的那份按空集处理
     valid-cates: ${RECOMMEND_VALID_CATES:}  # 与 dev 同机制: 环境变量注入；未配置 = 空 = 拦截全部（fail-closed）
     feature-batch-size: 100   # 特征缓存 MGET 分批大小
     recall:
+      timeout-ms: 400        # 多路召回并发执行整体超时（毫秒），超时的那路降级跳过
       strategies:
         - name: new          # 新内容召回：放在 popular 前 → 新内容优先曝光
           size: 50

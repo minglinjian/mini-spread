@@ -1,5 +1,6 @@
 package com.minispread.recommend.service.impl;
 
+import com.minispread.recommend.cache.HistoryLoader;
 import com.minispread.recommend.cache.VideoCache;
 import com.minispread.recommend.cache.VideoFeature;
 import com.minispread.recommend.config.RecallProperties;
@@ -14,15 +15,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 /**
  * 视频推荐服务实现
  *
  * 三步流水线:
- * 步骤①   召回（只读 Redis）: 召回策略 → 合并去重 → 并发读取 4 份去重数据
- *          （user/visitor × exposure/history）过滤
+ * 步骤①   召回（只读 Redis）: 召回策略并发召回（整体预算 recall.timeout-ms）
+ *          → 串行合并去重 → 并发读取去重数据（user/visitor × exposure/history，
+ *          整体预算 history-timeout-ms）过滤
  * 步骤①.5 特征过滤（只读 Redis）: 分批 MGET video:feature:{id}，
  *          cate ∈ valid-cates 白名单过滤（fail-closed），取前 2*size 个
  * 步骤②   补全（读 MySQL）: 按 ID 查 t_video_info（JOIN t_video_stat 取计数，
@@ -35,6 +36,7 @@ public class RecommendServiceImpl implements RecommendService {
 
     private final VideoMapper videoMapper;
     private final VideoCache videoCache;
+    private final HistoryLoader historyLoader;
     private final RecallManager recallManager;
     private final RecallProperties props;
     private final CdnUrlSigner cdnUrlSigner;
@@ -48,8 +50,8 @@ public class RecommendServiceImpl implements RecommendService {
         // 1. 召回策略获取候选 ID（去重保序）
         List<Long> candidateIds = recallManager.recall();
 
-        // 2. 并发读取 4 份去重数据（user/visitor × exposure/history），合并去重后过滤
-        Set<Long> seenIds = buildHistory(userId, visitorId);
+        // 2. 并发读取去重数据（user/visitor × exposure/history，见 HistoryLoader），过滤
+        Set<Long> seenIds = historyLoader.load(userId, visitorId);
         List<Long> freshIds = candidateIds.stream()
                 .filter(id -> !seenIds.contains(id))
                 .collect(Collectors.toList());
@@ -126,37 +128,6 @@ public class RecommendServiceImpl implements RecommendService {
                     return feature != null && validCates.contains(feature.getCate());
                 })
                 .collect(Collectors.toList());
-    }
-
-    /**
-     * 并发读取 4 份去重数据:
-     * user/visitor × exposure ZSet/history ZSet → 合并去重
-     * 每份读取内部降级为空集，任一失败不影响整体
-     */
-    private Set<Long> buildHistory(Long userId, String visitorId) {
-        List<CompletableFuture<Set<Long>>> futures = new ArrayList<>();
-
-        if (userId != null && userId > 0) {
-            futures.add(CompletableFuture.supplyAsync(() -> videoCache.getExposedVideoIds(userId)));
-            futures.add(CompletableFuture.supplyAsync(() -> videoCache.getSeenVideoIds(userId)));
-        }
-        if (visitorId != null && !visitorId.isEmpty()) {
-            futures.add(CompletableFuture.supplyAsync(() -> videoCache.getExposedVideoIdsByVisitor(visitorId)));
-            futures.add(CompletableFuture.supplyAsync(() -> videoCache.getSeenVideoIdsByVisitor(visitorId)));
-        }
-        if (futures.isEmpty()) {
-            return Collections.emptySet();
-        }
-
-        Set<Long> history = new HashSet<>();
-        for (CompletableFuture<Set<Long>> future : futures) {
-            try {
-                history.addAll(future.join());
-            } catch (Exception e) {
-                log.warn("读取去重数据失败", e);
-            }
-        }
-        return history;
     }
 
     /**

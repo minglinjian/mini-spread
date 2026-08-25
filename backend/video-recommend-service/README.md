@@ -31,8 +31,11 @@
 
 ```
 步骤① 召回（只读 Redis，禁止读 MySQL）
-  a. RecallManager 按配置顺序执行召回策略（new: ZREVRANGE video:new 优先 + popular: ZREVRANGE video:popular）→ 合并去重
-  b. 并发读取 4 份去重 ZSet（user/visitor × exposure/history，CompletableFuture）→ 合并为 history 集合
+  a. RecallManager 按配置启用的召回策略（new: ZREVRANGE video:new 优先 + popular: ZREVRANGE video:popular）
+     **并发**执行（共用 recommend- 线程池，整体预算 recall.timeout-ms），再回到调用线程按配置顺序串行合并去重
+     —— 单路超时/异常降级跳过，输出顺序仍由配置顺序决定
+  b. 并发读取去重 ZSet（user/visitor × exposure/history，整体预算 history-timeout-ms）→ 合并为 history 集合
+     —— 单份超时/异常按空集处理（可能重复下发该份已看过的视频）
   c. 用 history 过滤候选（曝光过/下发过的不再出）
 步骤①.5 特征过滤（只读 Redis）
   d. 分批 MGET video:feature:{id}（feature-batch-size 分批）
@@ -67,7 +70,7 @@
 | `rl:video:user:{userId}` / `rl:video:visitor:{visitorId}` | 读+写（自用） | 按身份限流计数（固定窗口 1 秒，TTL 即窗口） |
 
 - 有 userId 用 `user:` key，否则用 `visitor:` key，只写/只认一个（身份来自 token）
-- 每份去重数据读取失败独立降级为空集（不阻塞推荐）
+- 每份去重数据读取失败/超时独立降级为空集（不阻塞推荐，可能重复下发该份已看过的视频）
 - MySQL 只读 `t_video_info` + `t_video_stat`（均非本服务管理）
 
 ## 配置（application.yml）
@@ -77,9 +80,11 @@ mini-spread:
   recommend:
     history-max-size: 200      # 下发记录 ZSet 容量
     history-ttl-seconds: 1800  # 下发记录 TTL（30 分钟）
+    history-timeout-ms: 300    # 去重数据并发读取整体超时（毫秒），超时的那份按空集处理
     valid-cates: ${RECOMMEND_VALID_CATES:}  # 分类白名单，空 = 拦截全部（fail-closed）
     feature-batch-size: 100    # 特征缓存 MGET 分批大小
     recall:
+      timeout-ms: 400          # 多路召回并发执行整体超时（毫秒），超时的那路降级跳过
       strategies:
         - name: new             # 新内容召回（放 popular 前 = 新内容优先曝光）
           size: 50
@@ -96,16 +101,21 @@ mini-spread:
 
 召回策略可扩展：实现 `RecallStrategy` 接口（name + recall(size)，只读 Redis）+ 配置启用即可，`RecallManager` 自动收集所有策略 Bean。
 
+召回与去重读取共用一个受控线程池（`concurrent/RecommendExecutorConfig`，core 8 / max 32 / queue 64，AbortPolicy）——排队等待计入超时预算，池满时新任务被拒即降级（召回那路跳过 / 去重那份按空集）。
+
 ## 结构
 
 ```
 config/AuthInterceptor   # 校验 /api/video/**，解析 sub/type 注入 request attribute
 config/JwtUtil           # 验签解析（jjwt 0.12；ExpiredJwtException → 401）
 config/AuthProperties    # mini-spread.auth.secret（与 user-service 共用同一密钥）
-config/RecallProperties  # 召回策略配置
+config/RecallProperties  # 召回/去重读取配置（含并发整体超时 timeout-ms）
 config/RateLimitInterceptor  # 限流拦截器（鉴权后）：全局+按身份两级固定窗口计数，超限 429
 config/RateLimitProperties   # 限流配置（mini-spread.rate-limit.*）
-cache/VideoCache         # 特征缓存分批 MGET
+concurrent/RecommendExecutorConfig  # 推荐链路共用的有界线程池（召回 + 去重读取）
+concurrent/DeadlineTaskRunner       # 并发提交 + 整体 deadline 收割，单任务失败降级为 null
+cache/VideoCache         # 特征缓存分批 MGET / 去重 ZSet 单份读取
+cache/HistoryLoader      # 去重数据并发加载合并（user/visitor × exposure/history）
 recall/                  # RecallStrategy 接口 + ZSetRecallStrategy 基类
                          #   + PopularRecallStrategy / NewRecallStrategy + RecallManager
 controller/RecommendController / service/RecommendServiceImpl
