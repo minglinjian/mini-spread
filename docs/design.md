@@ -44,13 +44,14 @@
                    └──────────────────┘
                            │
                    ┌───────┴──────────────────────────────────────┐
-                   │  Nginx :80/:443（唯一对外入口）                 │
-                   │  api.example.com                              │
-                   │  /api/user/*  → user:8081                     │
-                   │  /api/admin/* → admin:8082                    │
-                   │  /api/video/* → recommend:8083                │
-                   │  /api/log/*   → log:8084                      │
-                   │  /admin/      → admin-web:8086                │
+                   │  Nginx :80/:443（唯一对外入口，双域名）          │
+                   │  api.example.com    (小程序 API)               │
+                   │    /api/user/*  → user:8081                   │
+                   │    /api/video/* → recommend:8083              │
+                   │    /api/log/*   → log:8084                    │
+                   │  admin.example.com (管理后台，同源)             │
+                   │    /api/admin/* → admin:8082                  │
+                   │    /            → admin-web:8086              │
                    └───────┬──────────────────────────────────────┘
                            │
         ┌──────────┬───────┼───────────┬──────────────┐
@@ -248,9 +249,10 @@ systemctl enable --now redis-server
 
 ## 1.7 域名与 SSL 证书
 
-- 域名需**已备案**，DNS A 记录指向入口机公网 IP（单机形态即那台唯一的机器）
-- **证书推荐方案**：腾讯云 CDN 控制台申请免费证书，CDN 节点做 HTTPS 终止，源站 Nginx 只监听 80（去除 [deploy/nginx/nginx.conf](../deploy/nginx/nginx.conf) 中的 HTTPS server block）
-- 自持证书方案：证书 `域名.pem` + 私钥 `域名.key` 放入入口机 `deploy/nginx/ssl/`（已 gitignore，**切勿提交**），并让 `.env` 的 `NGINX_SSL_CERT` / `NGINX_SSL_CERT_KEY` 路径匹配
+- **两个域名**：小程序 API 域名（如 `api.example.com`，C 端 `/api/user|video|log`）+ 管理后台域名（如 `admin.example.com`，B 端 `/api/admin/*` 与前端静态页同源）。均需**已备案**，DNS A 记录都指向入口机公网 IP（单机形态即那台唯一的机器）
+- **证书推荐方案**：腾讯云 CDN 控制台申请免费证书，两个域名各建一个 CDN 加速域名，CDN 节点做 HTTPS 终止，源站 Nginx 只监听 80（去除 [deploy/nginx/nginx.conf](../deploy/nginx/nginx.conf) 中的两个 HTTPS server block）
+- 自持证书方案：两个域名各自证书 `域名.pem` + 私钥 `域名.key` 放入入口机 `deploy/nginx/ssl/`（已 gitignore，**切勿提交**），并让 `.env` 的两组 `NGINX_*_SSL_CERT` / `NGINX_*_SSL_CERT_KEY` 路径匹配；也可用一张 SAN 多域名证书，两组变量填同一路径
+- 新域名证书与 DNS 就位后再启动 Nginx（`ssl_certificate` 文件缺失会导致 nginx 整体启动失败，连带小程序 API 一起挂）
 - 本地自签证书生成命令见 [deploy/nginx/README.md](../deploy/nginx/README.md) 的「SSL」节
 
 ## 1.8 RabbitMQ
@@ -341,7 +343,8 @@ docker compose -p mini-spread-user up -d --build
 
 ```bash
 cd /opt/mini-spread/deploy/nginx
-# 证书放入 ssl/（gitignore，不入库；或用 CDN 终止 HTTPS，见 1.7）
+# 两个域名证书放入 ssl/（gitignore，不入库；或用 CDN 终止 HTTPS，见 1.7）
+# 新域名 DNS 与证书就位后再启动，否则 nginx 整体启动失败
 cp .env.example .env && vi .env
 docker compose -p mini-spread-nginx up -d
 ```
@@ -429,7 +432,8 @@ docker compose -p mini-spread-user up -d --build
 
 ```bash
 cd /opt/mini-spread/deploy/nginx
-# 证书放入 ssl/（gitignore，不入库；或用 CDN 终止 HTTPS，见 1.7）
+# 两个域名证书放入 ssl/（gitignore，不入库；或用 CDN 终止 HTTPS，见 1.7）
+# 新域名 DNS 与证书就位后再启动，否则 nginx 整体启动失败
 cp .env.example .env && vi .env
 docker compose -p mini-spread-nginx up -d
 ```
@@ -464,8 +468,8 @@ TOKEN=$(curl -s -X POST https://api.example.com/api/user/login \
 curl -H "Authorization: Bearer $TOKEN" \
   'https://api.example.com/api/video/recommend?page=1&size=4'
 
-# 3. 管理后台
-open https://api.example.com/admin/
+# 3. 管理后台（专用域名，根路径）
+open https://admin.example.com/
 ```
 
 排查顺序：先看单元自身容器状态与日志（`docker compose -p <项目名> ps` / `logs -f`），再看入口机 Nginx 日志确认反代是否打到了正确的上游。
@@ -544,8 +548,8 @@ docker inspect -f '{{.LogPath}}' <容器名>                       # 查该容�
 |---|---|---|
 | user/admin/recommend/log-service | 各一台 CVM 的 compose 单元 | Deployment + Service + HPA，**镜像原样复用** |
 | job-service | 单实例、无端口 | Deployment **replicas: 1**（K8s 天然保证只有 1 个，不改代码），不建 Service/Ingress |
-| admin-web | compose 单元 | Deployment（Dockerfile 已是「node 构建 → nginx 托管」，照搬）+ Ingress `/admin/` |
-| 入口 Nginx | 唯一对外入口（host 网络） | **被替换**：TKE Ingress Controller + 腾讯云 CLB，5 条 path 规则与现有 [nginx.conf](../deploy/nginx/nginx.conf) 一一对应，证书挂 CLB |
+| admin-web | compose 单元 | Deployment（Dockerfile 已是「node 构建 → nginx 托管」，照搬）+ 独立 Ingress host（管理后台域名，根路径） |
+| 入口 Nginx | 唯一对外入口（host 网络） | **被替换**：TKE Ingress Controller + 腾讯云 CLB，双域名 host 规则（小程序 API + 管理后台）与现有 [nginx.conf](../deploy/nginx/nginx.conf) 对应，证书挂 CLB |
 | MySQL / Redis | 裸装 CVM | 云数据库（TKE 同 VPC 直连） |
 | COS / CDN / 小程序 | — | 不动 |
 

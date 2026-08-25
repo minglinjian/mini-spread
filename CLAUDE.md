@@ -16,7 +16,7 @@ mini-spread：面向生产上线的短视频信息流应用。C 端为微信小�
 | `backend/data/schema.sql` | 共享 MySQL 建表脚本 |
 | `frontends/wechat-app/` | 微信小程序（原生，无 npm 构建） |
 | `frontends/video-admin-web/` | 管理后台（React 19 + Vite 8 + TS + Ant Design 6） |
-| `deploy/nginx/` | Nginx 独立部署单元（host 网络，唯一对外入口，按 `/api/<域>/*` 前缀反代各服务机内网 IP） |
+| `deploy/nginx/` | Nginx 独立部署单元（host 网络，唯一对外入口，双域名：小程序 API 域名反代 `/api/user|video|log`，管理后台域名同源承载 `/api/admin` + 前端静态页） |
 | `deploy/rabbitmq/` | RabbitMQ 独立部署单元（compose 项目名 `mini-spread-mq`，镜像 rabbitmq:3.13-management，队列 `log.report` 由 log-service 声明） |
 | `backend/<service>/docker-compose.yml` + `.env.example` | 各服务独立部署单元（compose 项目名 `mini-spread-<域>`，可同机共存或各占一台 CVM，job-service 不发布端口） |
 | `backend/minispread-common/` | 公共模块：CdnUrlSigner / RedisConfig / 统一 logback-spring.xml（版本固定 1.0.0） |
@@ -34,7 +34,7 @@ mini-spread：面向生产上线的短视频信息流应用。C 端为微信小�
 | log-service | 8084 | 行为日志接收入队 + 攒批消费落库（500 条/2 秒）+ 曝光 ZSet 批量写 |
 | job-service | 8085 | **无 HTTP 接口**（`web-application-type: none`），定时聚合计数 + 重建热门缓存 |
 
-- Nginx 路由：`/api/user/*`→:8081、`/api/admin/*`→:8082、`/api/video/*`→:8083、`/api/log/*`→:8084、`/admin/`→:8086。反代目标由入口机 `.env` 的 `UPSTREAM_*` 注入 nginx.conf 模板（单机填 127.0.0.1，多机填各服务机内网 IP）。
+- Nginx 路由（双域名）：小程序 API 域名 `api.*` 承载 `/api/user/*`→:8081、`/api/video/*`→:8083、`/api/log/*`→:8084；管理后台域名 `admin.*` 同源承载 `/api/admin/*`→:8082 与 `/`→:8086（前端相对路径 `/api`，无跨域）。反代目标由入口机 `.env` 的 `UPSTREAM_*` 注入 nginx.conf 模板（单机填 127.0.0.1，多机填各服务机内网 IP）。
 - 端口：本地 mvn 直跑时各端口直连宿主机（8081~8085）；生产各服务端口绑 0.0.0.0（job-service 不发布），多机形态安全组仅放行入口机内网 IP，唯一对外入口是 host 网络的 Nginx 80/443。
 
 ## 常用命令
@@ -76,7 +76,7 @@ docker compose -p mini-spread-user up -d --build
 - 部署顺序：RabbitMQ（`deploy/rabbitmq`，早于 log-service；log-service 有重试+丢弃兜底，MQ 未就绪不会挂）→ 公共包（必须早于 `compose build`，`lib/` 不进 git）→ 5 服务 + admin-web（彼此无依赖，顺序任意）→ Nginx（最后，上游须先在）。
 - 更新重启：`git pull` →（公共 jar 变更时 `sync-common.sh`）→ 单元目录 `docker compose -p <项目名> up -d --build`；日志/状态：`docker compose -p <项目名> ps` / `logs -f`。
 - compose 自动读取单元目录内 `.env`；`SPRING_PROFILES_ACTIVE` 默认 `prod`，`application-prod.yml` 无默认值、全部强制环境变量。
-- 本地自签证书：`mkdir -p deploy/nginx/ssl && openssl req -x509 -newkey rsa:2048 -keyout deploy/nginx/ssl/api.example.com.key -out deploy/nginx/ssl/api.example.com.pem -days 3650 -nodes -subj "/CN=api.example.com"`（切勿提交）。
+- 本地自签证书：`mkdir -p deploy/nginx/ssl && openssl req -x509 -newkey rsa:2048 -keyout deploy/nginx/ssl/api.example.com.key -out deploy/nginx/ssl/api.example.com.pem -days 3650 -nodes -subj "/CN=api.example.com"`；管理后台域名 `admin.example.com` 再照此生成一份（切勿提交）。
 - RabbitMQ 在 compose 内（`deploy/rabbitmq` 单元，镜像 rabbitmq:3.13-management，单机与服务同机、多机第 10 台独占）；MySQL 8 / Redis 7 不在 compose 内，裸装（单机与服务同机，多机各独立一台）。
 
 ### 管理后台 frontends/video-admin-web
@@ -84,7 +84,7 @@ docker compose -p mini-spread-user up -d --build
 ```bash
 npm install
 npm run dev      # http://localhost:5173，/api 代理到 localhost:8082（直连 video-admin-service）
-npm run build    # tsc -b && vite build，产物 dist/ 由 nginx 以 /admin/ 静态服务
+npm run build    # tsc -b && vite build，产物 dist/ 由 nginx 在管理后台专用域名根路径静态服务
 npm run lint     # oxlint（.oxlintrc.json）
 ```
 
@@ -104,7 +104,7 @@ Node.js ≥ 20.19（Vite 8 要求）。
 | RabbitMQ | 本机 Homebrew（localhost:5672，guest/guest） | `deploy/rabbitmq` 单元（单机同机 / 多机第 10 台）；5672 仅 log-service 机内网 IP 可访 |
 | COS | 开发 Bucket（凭证填 `.env` / shell 环境变量） | 生产 Bucket |
 | SSL | 自签名证书（`deploy/nginx/ssl`，切勿提交） | 真实证书；推荐腾讯云 CDN 做 HTTPS 终止，源站 Nginx 只留 80 |
-| 管理后台 | `npm run dev`（5173，代理 localhost:8082） | 独立容器（node 构建 → nginx 托管），8086，Nginx `/admin/` 反代；宿主机无需 Node |
+| 管理后台 | `npm run dev`（5173，代理 localhost:8082） | 独立容器（node 构建 → nginx 托管），8086，Nginx 管理后台专用域名根路径反代（与 `/api/admin` 同源）；宿主机无需 Node |
 | 端口 | 各端口直连宿主机（8081~8085） | 808X 绑 0.0.0.0；多机形态安全组仅放行入口机内网 IP；仅 Nginx 80/443 对外（host 网络 + 安全组） |
 | 域名 | hosts 指向 127.0.0.1 | 已备案域名，DNS 指向入口机公网 IP |
 | JDK / Maven | 宿主机需系统 Maven（直跑/公共模块构建用） | 仅存在于 Docker 构建镜像内，宿主机不需要（公共模块用一次性 maven 容器构建） |

@@ -7,7 +7,7 @@ PC Web 管理后台：视频 CRUD / 上下架、COS 预签名直传、批量上�
 ```bash
 npm install
 npm run dev      # http://localhost:5173，/api 代理到 localhost:8082（直连 video-admin-service）
-npm run build    # tsc -b && vite build，产物 dist/ 由 Nginx 以 /admin/ 静态托管
+npm run build    # tsc -b && vite build，产物 dist/ 由 Nginx 在管理后台专用域名根路径托管
 npm run lint     # oxlint
 ```
 
@@ -24,7 +24,7 @@ npm run dev    # http://localhost:5173，/api 代理到 localhost:8082（本地�
 
 ### Docker 部署（prod）
 
-单机部署（与其他单元同机）与多机部署（独占一台 CVM）**共用本节步骤，且没有任何差异** —— 本单元不读 `.env`，也不直连 MySQL/Redis，只被 Nginx 以 `/admin/` 反代。整体部署顺序与前置环境见 [docs/design.md](../../docs/design.md) 第 2 章。
+单机部署（与其他单元同机）与多机部署（独占一台 CVM）**共用本节步骤，且没有任何差异** —— 本单元不读 `.env`，也不直连 MySQL/Redis，只被 Nginx 以**管理后台专用域名**反代到根路径（`/api/admin/*` 接口同域名）。整体部署顺序与前置环境见 [docs/design.md](../../docs/design.md) 第 2 章。
 
 ```bash
 # 1. 装 Docker + 安全组（22 仅运维 IP；8086 仅 nginx 机内网 IP。单机部署时本单元无需额外放行）

@@ -13,7 +13,7 @@ export default function App() {
   return (
     <ConfigProvider locale={zhCN}>
       <AuthProvider>
-        <BrowserRouter basename="/admin">
+        <BrowserRouter>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route element={<AuthGuard />}>
