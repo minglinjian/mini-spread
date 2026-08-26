@@ -18,7 +18,6 @@ public class ActionRequest {
      * 行为类型:
      * - login     → t_login_log
      * - exposure/play/click → t_video_action_log
-     *   （share 已废弃无生产者，分享归因走 t_share_log，保留兼容历史数据）
      */
     private String action;
 }

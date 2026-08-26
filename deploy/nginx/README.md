@@ -66,7 +66,7 @@ docker compose -p mini-spread-nginx up -d
 
 ## Docker 部署（prod）
 
-**本单元永远最后部署**：它反代的 6 个上游单元必须先全部起来。整体部署顺序与前置环境见 [docs/design.md](../../docs/design.md) 第 2 章。
+**本单元永远最后部署**：它反代的 6 个上游单元必须先全部起来。整体部署顺序与前置环境见 [docs/deployment.md](../../docs/deployment.md) 第 2 章。
 
 单机部署与多机部署共用本节步骤，差异只在第 3 步 `UPSTREAM_*` 的填法。
 

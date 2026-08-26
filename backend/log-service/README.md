@@ -4,6 +4,8 @@
 
 ## API（`/api/log/**` 不鉴权，仅解析身份）
 
+> 跨服务协议（响应 envelope、鉴权、错误码、限流）与 14 端点总表见 [docs/api.md](../../docs/api.md)。本节只写本服务端点的细节。
+
 三个端点通用契约：**不验签、不验过期**，仅从 `Authorization: Bearer <token>` 的 payload 解析身份（`sub`/`type`，`java.util.Base64` + Jackson，本服务不引入 jjwt、不需要密钥）。token 缺失或解析失败（非合法 base64url / 非 JSON / 缺 sub·type / type 非法）→ **不入队** + `log.warn`（含客户端 IP），HTTP 响应仍 200。
 
 | 端点 | 说明 |
@@ -37,7 +39,7 @@
 
 **`t_login_log`**：id / user_id / visitor_id（visitor 模式为 token sub，user 模式空串）/ ip / created_at；索引 `idx_user_time`
 
-**`t_video_action_log`**：id / user_id / video_id / action（exposure/play/click；share 已废弃无生产者，保留兼容历史数据）/ visitor_id / ip / created_at；索引 `idx_video_action_time (video_id, action, created_at)`（供 job-service 聚合）
+**`t_video_action_log`**：id / user_id / video_id / action（exposure/play/click）/ visitor_id / ip / created_at；索引 `idx_video_action_time (video_id, action, created_at)`（供 job-service 聚合）
 
 **`t_share_log`**：id / user_id / visitor_id（分享者）/ video_id / share_id / entry_source（预留）/ scene（微信原始场景值，预留）/ ip / created_at；索引 `idx_share_video_time`、`idx_share_share_id`
 
@@ -97,7 +99,7 @@ SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run   # 端口 8084
 
 ### Docker 部署（prod）
 
-单机部署（与其他单元同机）与多机部署（独占一台 CVM）**共用本节步骤**，差异只在第 4 步 `.env` 的 IP 填法。整体部署顺序与前置环境见 [docs/design.md](../../docs/design.md) 第 2 章。**先部署 `deploy/rabbitmq` 单元**（见其 README）再起本单元（log-service 有重试+丢弃兜底，MQ 未就绪不会挂，但正常顺序先 MQ）。
+单机部署（与其他单元同机）与多机部署（独占一台 CVM）**共用本节步骤**，差异只在第 4 步 `.env` 的 IP 填法。整体部署顺序与前置环境见 [docs/deployment.md](../../docs/deployment.md) 第 2 章。**先部署 `deploy/rabbitmq` 单元**（见其 README）再起本单元（log-service 有重试+丢弃兜底，MQ 未就绪不会挂，但正常顺序先 MQ）。
 
 ```bash
 # 1. 装 Docker + 安全组（22 仅运维 IP；8084 仅 nginx 机内网 IP。单机部署时本单元无需额外放行）

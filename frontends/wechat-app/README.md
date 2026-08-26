@@ -4,7 +4,7 @@
 
 ## 运行
 
-用微信开发者工具直接打开本目录（appid `wx39b3ab77d63e9dee`，须与 user-service `.env` 的 `WECHAT_APPID` 一致）。本地联调需 hosts 指向 + 自签证书（见根 CLAUDE.md）。
+用微信开发者工具直接打开本目录（appid `wx39b3ab77d63e9dee`，须与 user-service `.env` 的 `WECHAT_APPID` 一致）。本地联调需 hosts 指向 + 自签证书（自签证书命令见 [deploy/nginx/README.md](../../deploy/nginx/README.md#ssl)）。
 
 ## 登录与身份
 

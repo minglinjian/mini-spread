@@ -19,4 +19,4 @@ mysql -h127.0.0.1 -uroot -proot < backend/data/schema.sql
 mysql -umini_spread -p mini_spread < backend/data/schema.sql
 ```
 
-MySQL 机初始化（装 MySQL、建库建账号、放行 3306）见 [docs/design.md](../../docs/design.md) 部署章节。
+MySQL 机初始化（装 MySQL、建库建账号、放行 3306）见 [docs/deployment.md](../../docs/deployment.md) 部署章节。

@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS t_video_action_log (
     id          BIGINT          NOT NULL AUTO_INCREMENT  COMMENT '日志ID',
     user_id     BIGINT          NOT NULL                 COMMENT '用户ID',
     video_id    BIGINT          NOT NULL                 COMMENT '视频ID',
-    action      VARCHAR(32)     NOT NULL                 COMMENT '行为: exposure/play/click（share 已废弃，保留兼容历史数据）',
+    action      VARCHAR(32)     NOT NULL                 COMMENT '行为: exposure/play/click',
     visitor_id  VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '访客ID（BASE62随机串，长度可配）',
     ip          VARCHAR(64)     NOT NULL DEFAULT ''      COMMENT '客户端IP',
     created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '上报时间',

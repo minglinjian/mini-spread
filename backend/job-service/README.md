@@ -90,7 +90,7 @@ SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run   # 无端口
 
 ### Docker 部署（prod）
 
-单机部署（与其他单元同机）与多机部署（独占一台 CVM）**共用本节步骤**，差异只在第 4 步 `.env` 的 IP 填法。整体部署顺序与前置环境见 [docs/design.md](../../docs/design.md) 第 2 章。
+单机部署（与其他单元同机）与多机部署（独占一台 CVM）**共用本节步骤**，差异只在第 4 步 `.env` 的 IP 填法。整体部署顺序与前置环境见 [docs/deployment.md](../../docs/deployment.md) 第 2 章。
 
 ```bash
 # 1. 装 Docker + 安全组（仅 22 运维 IP；本服务无 HTTP 端口，不需放行任何业务端口）
