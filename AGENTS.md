@@ -2,11 +2,11 @@
 
 ## 项目结构与模块组织
 
-`backend/` 包含 5 个独立 Spring Boot 服务及共享模块 `minispread-common`；Java 源码与测试分别位于各模块的 `src/main/`、`src/test/`。`backend/data/schema.sql` 是唯一 DDL 来源。`frontends/video-admin-web/` 是 React + TypeScript 管理后台，`frontends/wechat-app/` 是无 npm 构建的原生微信小程序。部署配置位于 `deploy/`，通用脚本位于 `scripts/`，架构、接口、部署与入门说明位于 `docs/`。
+项目全貌、架构与服务地图见 [README.md](README.md)。`backend/` 包含 5 个独立 Spring Boot 服务及共享模块 `minispread-common`；Java 源码与测试分别位于各模块的 `src/main/`、`src/test/`。`backend/data/schema.sql` 是唯一 DDL 来源。`frontends/video-admin-web/` 是 React + TypeScript 管理后台，`frontends/wechat-app/` 是无 npm 构建的原生微信小程序。部署配置位于 `deploy/`，通用脚本位于 `scripts/`，专题文档位于 `docs/`。
 
 ## 构建、测试与本地开发
 
-完整且权威的命令清单见 `docs/onboarding.md`。常用命令：
+构建、测试和启动命令统一以 [docs/onboarding.md](docs/onboarding.md) 为准。常用命令：
 
 - `cd backend/minispread-common && mvn -s settings.xml install`：首次运行或修改共享模块后安装公共 JAR。
 - `cd backend/<service> && SPRING_PROFILES_ACTIVE=dev mvn -s settings.xml spring-boot:run`：启动单个后端服务。
