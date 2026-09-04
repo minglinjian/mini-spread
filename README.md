@@ -96,5 +96,3 @@
 
 - **本地跑起来** → [docs/onboarding.md](docs/onboarding.md)
 - **部署上线** → [docs/deployment.md](docs/deployment.md)
-
-使用 Claude Code 等 AI 工具协作时，工作规范见 [CLAUDE.md](CLAUDE.md)。
