@@ -40,6 +40,36 @@
 ## SSL
 
 - **生产推荐**：腾讯云 CDN 控制台申请免费证书，CDN 节点做 HTTPS 终止，源站 Nginx 只留 80（此时去除 conf 中 HTTPS server block）
+- **生产自持证书续期/替换**（腾讯云免费证书 90 天，到期前重走此流程；api / admin / cdn 三域名证书应同批续期，避免错期）：
+
+```bash
+cd /opt/mini-spread/deploy/nginx
+
+# 1. 新证书覆盖 ssl/ 下同名文件 —— 文件名必须与 .env 的 NGINX_*_SSL_CERT / _CERT_KEY 路径一致
+#    （如 ssl/api.flowyflix.com_bundle.pem + ssl/api.flowyflix.com.key）；
+#    bundle 用含中间证书的链文件，与私钥配套；key 权限保持 600
+cp <新bundle文件> ssl/<api域名>_bundle.pem
+cp <新key文件>   ssl/<api域名>.key
+chmod 600 ssl/*.key
+
+# 2. 校验证书与私钥配套（两个 MD5 必须一致，不一致 nginx 重启会启动失败、站点挂掉）
+openssl x509 -noout -modulus -in ssl/<api域名>_bundle.pem | openssl md5
+openssl rsa -noout -modulus -in ssl/<api域名>.key 2>/dev/null | openssl md5
+
+# 3. 重启容器 —— nginx 启动时把证书读进内存，换文件必须重启才生效；
+#    注意不能用 up -d（配置未变时它是 no-op，不会重启容器），见「更新重启」节
+docker compose -p mini-spread-nginx restart
+
+# 4. 确认重启真的生效：StartedAt 必须是当前时间
+#    （2026-11-10 事故：容器未真正重启，一直吐内存里的过期证书，真机播放全挂）
+docker inspect mini-spread-nginx --format '{{.State.StartedAt}}'
+
+# 5. 从任意外网机器验证线上证书（应显示新到期日）
+curl -sv https://<api域名>/ -o /dev/null 2>&1 | grep expire
+```
+
+> 注意：微信开发者工具默认跳过 HTTPS 证书校验，过期证书在工具里不报错，只有真机（严格校验）和外部 curl 能暴露问题。证书验证以真机或 curl 为准。
+
 - **本地自签**（`ssl/` 已 gitignore，切勿提交）：
 
 ```bash
@@ -73,7 +103,7 @@ docker compose -p mini-spread-nginx up -d
 ```bash
 # 1. clone 仓库
 git clone <仓库地址> /opt/mini-spread && cd /opt/mini-spread/deploy/nginx
-# 2. 证书放入 ssl/（gitignore，不入库；或用腾讯云 CDN 终止 HTTPS，见上方 SSL 节）
+# 2. 证书放入 ssl/（gitignore，不入库；或用腾讯云 CDN 终止 HTTPS，见上方 SSL 节；后续续期/替换流程也在 SSL 节）
 #    两个域名都需证书；新域名的 DNS A 记录与证书必须就位后再启动（ssl_certificate 文件缺失会导致 nginx 整体启动失败）
 # 3. 填 .env：两个域名 + 两组证书路径 + UPSTREAM_*（见下表）
 cp .env.example .env && vi .env
@@ -95,9 +125,23 @@ docker compose -p mini-spread-nginx up -d
 ```bash
 cd /opt/mini-spread && git pull
 cd deploy/nginx
-docker compose -p mini-spread-nginx up -d    # conf/证书变更
-docker compose -p mini-spread-nginx restart  # 仅 .env IP 变更
+# 证书/conf 模板变更 → restart（生效时机见下表）
+docker compose -p mini-spread-nginx restart
+# .env 变更（UPSTREAM_* / 域名 / 证书路径）→ up -d（生效时机见下表）
+docker compose -p mini-spread-nginx up -d
 ```
+
+**三种输入各自的生效时机**（2026-11-10 证书过期事故教训）：
+
+| 改了什么 | 生效命令 | 机制 |
+|---|---|---|
+| `ssl/` 证书文件（同名覆盖） | `restart` | nginx 启动时把证书读进内存，不重启不生效 |
+| `nginx.conf` 模板 | `restart` | envsubst 只在容器启动时执行，重启才会用新模板重新生成 conf |
+| `.env`（`UPSTREAM_*` / 域名 / 证书路径） | `up -d` | environment 在容器创建时固化：`restart` 不读 .env、沿用旧 env；`up -d` 检测到变化才重建容器注入新值 |
+
+- **`.env` 什么时候被重新读取**：只有 `up -d` 时 compose 会重新读取 .env 并对比运行中的容器，有变化则重建（env 更新 → entrypoint 重跑 → conf 重新生成 → 证书重读）；无变化则 no-op，**不会重启已运行的容器**。
+- **配置文件什么时候被重新加载**：conf 由 entrypoint 在容器启动时 envsubst 生成，nginx 只在进程启动/reload 时加载。`docker exec mini-spread-nginx nginx -s reload` 只重读**已生成**的 conf 和证书文件，不重新 envsubst——改模板用它无效。
+- **验证**：`docker inspect mini-spread-nginx --format '{{.State.StartedAt}}'` 必须是当前时间；不是的话说明上面两条命令都没真正生效（`up -d` 无变化时静默跳过，`restart` 执行过 StartedAt 一定会变）。
 
 ## 日志/状态
 
