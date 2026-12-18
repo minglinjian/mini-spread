@@ -2,6 +2,12 @@
 
 面向生产上线的短视频信息流应用。C 端为微信小程序（全屏滑动 feed），B 端为 PC Web 视频管理后台。
 
+<p align="center">
+  <a href="docs/images/admin.webp"><img src="docs/images/admin.webp" width="76%" alt="PC 视频管理后台的全部视频列表"></a>
+  &emsp;
+  <a href="docs/images/feed.webp"><img src="docs/images/feed.webp" width="15.76%" alt="iPhone 上的微信小程序全屏短视频信息流"></a>
+</p>
+
 后端为 5 个独立 Spring Boot 微服务，**服务间没有任何 HTTP 调用**，全部通过共享 MySQL（各服务各管各表）+ 共享 Redis（约定 key）协调。视频与封面存腾讯云 COS（私有 Bucket + CDN 回源鉴权），客户端经预签名 URL 直传，**文件永不经过 CVM**。
 
 ## 文档导航
